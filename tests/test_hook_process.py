@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from live_reviewer.install import hook_argv
+from live_reviewer.store import Store
+
+SHADOW = """\
+from pathlib import Path
+
+Path(__file__).with_name("MARK-{name}").write_text("ran")
+raise RuntimeError("shadowed {name} was imported")
+"""
+
+
+def test_hook_runs_as_process_and_ignores_repo_modules(tmp_path: Path) -> None:
+    for name in ("uuid", "argparse"):
+        (tmp_path / f"{name}.py").write_text(SHADOW.format(name=name), encoding="utf-8")
+    prompt = "Привет, 日本語 — проверка"
+    payload = {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "proc-1",
+        "prompt": prompt,
+        "cwd": str(tmp_path),
+    }
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)}
+    for key in (
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "PYTHONPATH",
+        "LIVE_REVIEWER_REVIEWER",
+    ):
+        env.pop(key, None)
+    done = subprocess.run(
+        hook_argv(),
+        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0
+    assert done.stdout == b"" and done.stderr == b""
+    assert [p.name for p in tmp_path.glob("MARK-*")] == []
+    (event,) = Store(tmp_path).events("proc-1")
+    assert event.data["prompt"] == prompt
+
+
+def test_the_hook_path_imports_neither_the_reviewers_nor_tomllib(
+    tmp_path: Path,
+) -> None:
+    code = (
+        "import sys, live_reviewer.hook, live_reviewer.triggers, live_reviewer.store;"
+        "bad = [m for m in ('live_reviewer.reviewers', 'tomllib') if m in sys.modules];"
+        "print(','.join(bad)); sys.exit(1 if bad else 0)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_a_shell_call_in_a_linked_copy_is_seen_by_the_hook_process(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "main"
+    root.mkdir()
+    _git(root, "init", "-q")
+    (root / ".gitignore").write_text(".live-reviewer/\n", encoding="utf-8")
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    _git(root, "worktree", "add", "-q", "-b", "task", "../task")
+    task = (tmp_path / "task").resolve()
+    (task / "f.txt").write_text("x", encoding="utf-8")  # the call's write
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "session_id": "proc-2",
+        "tool_name": "Bash",
+        "tool_input": {"command": f"cd {task.as_posix()} && printf x > f.txt"},
+        "tool_response": {"stdout": ""},
+        "cwd": str(root),
+    }
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
+    for key in (
+        "PYTHONUTF8",
+        "PYTHONIOENCODING",
+        "PYTHONPATH",
+        "LIVE_REVIEWER_REVIEWER",
+    ):
+        env.pop(key, None)
+    done = subprocess.run(
+        hook_argv(),
+        input=json.dumps(payload).encode("utf-8"),
+        cwd=root,
+        env=env,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0
+    assert done.stdout == b"" and done.stderr == b""
+    (event,) = Store(root).events("proc-2")
+    assert event.data["changed_files"] == [str(task / "f.txt")]

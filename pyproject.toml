@@ -1,0 +1,45 @@
+[project]
+name = "live-reviewer"
+version = "0.1.0"
+description = "Live reviewer for coding agents: a second agent reviews code and process while the worker is still running."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+live-reviewer = "live_reviewer.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "N", "UP", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests", "tools"]
+# Staged files go to mypy by name (pre-commit); without this a batch holding
+# only tests finds the installed, un-typed copy of the package instead of src,
+# and a test of a tools/ script (imported by module name, see tests/conftest.py)
+# finds no module at all.
+mypy_path = ["src", "tools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 220" role="img" aria-label="Time from defect to finding, median: Live Reviewer 35.5 s, end-of-task review 304.4 s">
+  <style>
+    text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    .t { fill: #1f2328; }
+    .m { fill: #59636e; }
+    .ax { stroke: #d0d7de; }
+    .other { fill: #8c959f; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; stroke: #30363d; }
+      .t { fill: #e6edf3; }
+      .m { fill: #9198a1; }
+      .ax { stroke: #30363d; }
+      .other { fill: #6e7681; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="219" rx="10"/>
+  <text class="t" x="24" y="36" font-size="17" font-weight="700">Time from defect to finding</text>
+  <text class="m" x="24" y="58" font-size="13">median, seconds · lower is better</text>
+  <!-- scale: 440 px = 304.4 s -->
+  <line class="ax" x1="200" y1="76" x2="200" y2="160" stroke-width="1"/>
+  <text class="t" x="188" y="100" font-size="14" text-anchor="end">Live Reviewer</text>
+  <rect x="200" y="84" width="51" height="24" rx="4" fill="#3b82f6"/>
+  <text class="t" x="259" y="101" font-size="14" font-weight="700">35.5 s</text>
+  <text class="t" x="188" y="142" font-size="14" text-anchor="end">End-of-task review</text>
+  <rect class="other" x="200" y="126" width="440" height="24" rx="4"/>
+  <text class="t" x="648" y="143" font-size="14" font-weight="700">304.4 s</text>
+  <text class="m" x="24" y="190" font-size="12">50 sessions on one test project, 13 tasks; Codex and Claude workers, reviewer on the worker's harness.</text>
+  <text class="m" x="24" y="206" font-size="12">End-of-task review replayed on the same sessions with the same reviewer.</text>
+</svg>

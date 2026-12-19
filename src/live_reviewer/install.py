@@ -1,0 +1,327 @@
+"""`live-reviewer install`: put the relay's hooks into the worker repo's settings.
+
+Writes to `.claude/settings.local.json` of the repo it runs in (the shared
+`.claude/settings.json` is never touched) and adds the relay's paths to the
+repo-local git exclude list, so none of this reaches a commit.
+
+Invariants:
+- foreign content stays whole: other keys, other groups and handlers in the
+  same events, their order and values are not changed; the relay's own handler
+  is recognised by `live_reviewer.cli hook` in its command;
+- idempotent: a second run adds nothing; a stale relay handler (for example a
+  moved interpreter) is updated in place; when nothing changes the file is not
+  rewritten;
+- the hook's interpreter must import `live_reviewer` under `-I`, else install
+  refuses (`check_hook_importable`): the command's `|| true` would hide it;
+- all or nothing: a settings file that is not valid JSON, has `hooks` or an
+  event value of the wrong type, or is tracked by git is reported on stderr
+  with exit code 1 and nothing is written (not the file, not the exclude list);
+- the file is replaced through a temporary file in the same directory and
+  `os.replace`;
+- the exclude file path comes from `git rev-parse --git-path info/exclude`
+  only, so a linked worktree (where `.git` is a file) writes the shared one;
+- debug mode is what the last install said: `--debug` creates the store's
+  `debug` mark (the review process then keeps the redacted request it sends),
+  a plain install removes it; set after the exclude list, printed as
+  `debug: on` or `debug: off`, and per working copy (the store of `root`);
+  when the exclude list is not confirmed to hold the store (no git, or it
+  could not be written), `--debug` removes the mark and exits 1 with the
+  reason on stderr; the hooks stay installed;
+- a fixed hint about `live-reviewer reviewers` (the interpreter of the hooks,
+  without `-I`) is printed right after `debug:`; install reads no reviewer file.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, TextIO
+
+from live_reviewer.store import DEBUG_MARK, STORE_DIR
+
+EVENTS = ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
+MARKER = "live_reviewer.cli hook"
+# The command of a hook installed under the project's earlier name: a new
+# install takes it over, so the settings do not keep a dead entry beside ours.
+LEGACY_MARKER = "agent_relay.cli hook"
+# Ceiling of the delay one step can suffer if the relay hangs; the harness
+# aborts the hook when it expires and drops its output. A calm call takes
+# 0.4-0.5 s and one under heavy CPU load 0.5-0.8 s (p90), but a start-up stall
+# of about 5 s outside the relay was seen once: the hooks printed at 6.1 s and
+# ended at 6.4-6.6 s, past a 5 s limit, and every output was dropped.
+HOOK_TIMEOUT_SECONDS = 10
+SETTINGS = Path(".claude") / "settings.local.json"
+EXCLUDE_LINES = ("/.live-reviewer/", "/.claude/settings.local.json")
+
+
+class InstallError(Exception):
+    """The settings cannot be changed safely; nothing was written."""
+
+
+def hook_argv() -> list[str]:
+    """The interpreter call a hook runs; `-I` keeps the worker repo's modules
+    (cwd) and `PYTHONPATH` out of the hook's import path."""
+    return [sys.executable, "-I", "-m", "live_reviewer.cli", "hook"]
+
+
+def reviewers_hint(interpreter: str) -> str:
+    """The line telling how to run `live-reviewer reviewers` with the interpreter of
+    the hooks (without `-I`). PowerShell runs a quoted path only after `&`."""
+    command = (
+        f'& "{interpreter}" -m live_reviewer.cli'
+        if " " in interpreter
+        else f"{interpreter} -m live_reviewer.cli"
+    )
+    return f"reviewers: run {command} reviewers to see or set them up"
+
+
+def hook_command() -> str:
+    """The shell command written to settings, built from `hook_argv`.
+
+    The tail makes a failure to start the interpreter at all (a removed
+    environment: exit 127) end in empty output and exit code 0 as well.
+    """
+    argv = hook_argv()
+    argv[0] = argv[0].replace("\\", "/")
+    return " ".join(shlex.quote(arg) for arg in argv) + " 2>/dev/null || true"
+
+
+def check_hook_importable() -> None:
+    """Refuse to install hooks that could never import the package.
+
+    `-I` drops `PYTHONPATH` and the user site, and the command's `|| true`
+    turns an ImportError into silence: the relay would look connected and
+    record nothing. So the hook's own interpreter call is tried first.
+    """
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", "import live_reviewer.cli"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InstallError(f"cannot run {sys.executable} -I: {exc}") from exc
+    if done.returncode != 0:
+        raise InstallError(
+            f"{sys.executable} does not see live_reviewer with -I; the package "
+            "must be installed into that environment itself, not reached through "
+            "PYTHONPATH or the user site"
+        )
+
+
+def _merge(
+    settings: dict[str, Any], command: str, events: tuple[str, ...] = EVENTS
+) -> dict[str, str]:
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise InstallError("`hooks` in settings is not an object")
+    for name in events:
+        if name in hooks and not isinstance(hooks[name], list):
+            raise InstallError(f"`hooks.{name}` in settings is not an array")
+    result: dict[str, str] = {}
+    for name in events:
+        groups = hooks.setdefault(name, [])
+        ours = None
+        for group in groups:
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(handlers, list):
+                continue
+            for handler in handlers:
+                if (
+                    isinstance(handler, dict)
+                    and isinstance(handler.get("command"), str)
+                    and any(m in handler["command"] for m in (MARKER, LEGACY_MARKER))
+                ):
+                    ours = handler
+                    break
+            if ours is not None:
+                break
+        if ours is None:
+            groups.append(
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": command,
+                            "timeout": HOOK_TIMEOUT_SECONDS,
+                        }
+                    ]
+                }
+            )
+            result[name] = "added"
+        elif (
+            ours.get("command") != command
+            or ours.get("timeout") != HOOK_TIMEOUT_SECONDS
+        ):
+            ours["command"] = command
+            ours["timeout"] = HOOK_TIMEOUT_SECONDS
+            result[name] = "updated"
+        else:
+            result[name] = "unchanged"
+    return result
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+    except OSError:
+        return None
+
+
+def _is_tracked(root: Path, settings: Path = SETTINGS) -> bool:
+    done = _git(root, "ls-files", "--error-unmatch", settings.as_posix())
+    return done is not None and done.returncode == 0
+
+
+def _update_exclude(
+    root: Path, lines: tuple[str, ...] = EXCLUDE_LINES
+) -> tuple[str, bool]:
+    """(what was done, whether the exclude list now holds the relay's paths)."""
+    done = _git(root, "rev-parse", "--git-path", "info/exclude")
+    if done is None or done.returncode != 0 or not done.stdout.strip():
+        return "not a git repository (or no git): exclude list not updated", False
+    path = Path(done.stdout.strip())
+    if not path.is_absolute():
+        path = root / path
+    try:
+        current = path.read_text(encoding="utf-8") if path.exists() else ""
+        present = {line.strip() for line in current.splitlines()}
+        missing = [line for line in lines if line not in present]
+        if not missing:
+            return f"{path}: already lists {', '.join(lines)}", True
+        prefix = "" if not current or current.endswith("\n") else "\n"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(current + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+    except OSError as exc:
+        return f"exclude list not updated: {exc}", False
+    return f"{path}: added {', '.join(missing)}", True
+
+
+def _set_debug(root: Path, debug: bool) -> None:
+    mark = root / STORE_DIR / DEBUG_MARK
+    if debug:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.touch(exist_ok=True)
+    else:
+        mark.unlink(missing_ok=True)
+
+
+def run(
+    root: Path,
+    stdout: TextIO,
+    stderr: TextIO,
+    debug: bool = False,
+    *,
+    codex: bool = False,
+) -> int:
+    target = Path(".codex/hooks.json") if codex else SETTINGS
+    events = ("UserPromptSubmit", "PostToolUse", "Stop") if codex else EVENTS
+    path = root / target
+    try:
+        check_hook_importable()
+        if _is_tracked(root, target):
+            raise InstallError(
+                f"{target.as_posix()} is tracked by git; refusing to edit a "
+                "tracked file (untrack it first: git rm --cached)"
+            )
+        original = ""
+        settings: dict[str, Any] = {}
+        if path.exists():
+            original = path.read_text(encoding="utf-8-sig")
+            try:
+                loaded = json.loads(original)
+            except ValueError as exc:
+                raise InstallError(f"{path}: not valid JSON ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise InstallError(f"{path}: top level is not an object")
+            settings = loaded
+        command = hook_command()
+        if codex:
+            argv = hook_argv()
+            if sys.platform == "win32":
+                command = "& '" + argv[0].replace("'", "''") + "' " + " ".join(argv[1:])
+            else:
+                command = shlex.join(argv)
+            command += " --codex"
+        result = _merge(settings, command, events)
+        if (
+            any(status != "unchanged" for status in result.values())
+            or not path.exists()
+        ):
+            text = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+            _write_atomic(path, text)
+    except InstallError as exc:
+        print(f"live-reviewer install: {exc}", file=stderr)
+        return 1
+    except OSError as exc:
+        print(f"live-reviewer install: {exc}", file=stderr)
+        return 1
+    # Exclude list first, then print: a failing print must not leave hooks
+    # installed with the journal not excluded from commits.
+    exclude, excluded = _update_exclude(
+        root, (EXCLUDE_LINES[0], "/" + target.as_posix())
+    )
+    # The mark and what it makes the review keep live in the store: debug mode
+    # is turned on only once the store is known to be out of commits.
+    refused = debug and not excluded
+    try:
+        _set_debug(root, debug and not refused)
+    except OSError as exc:
+        print(f"live-reviewer install: debug mark not changed: {exc}", file=stderr)
+        return 1
+    if refused:
+        print(
+            "live-reviewer install: debug mode not turned on: the store is not "
+            f"known to be excluded from commits ({exclude})",
+            file=stderr,
+        )
+        return 1
+    interpreter = sys.executable.replace("\\", "/")
+    lines = [f"settings: {path}"]
+    if codex:
+        lines.append(
+            "Trust this project and review the commands in Codex /hooks before running."
+        )
+    lines += [f"  {name}: {result[name]}" for name in events]
+    lines += [
+        f"git exclude: {exclude}",
+        f"debug: {'on' if debug else 'off'}",
+        reviewers_hint(interpreter),
+        f"interpreter called by the hooks: {interpreter}",
+        "warning: if this environment is removed the relay stops recording, "
+        "silently; install again from a live one",
+    ]
+    reconfigure = getattr(stdout, "reconfigure", None)
+    try:
+        if reconfigure is not None:
+            reconfigure(errors="backslashreplace")
+        for line in lines:
+            print(line, file=stdout)
+    except (OSError, ValueError):
+        pass
+    return 0
