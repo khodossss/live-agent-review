@@ -15,6 +15,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
 
+| Part of Live Reviewer | |
+|---|---|
+| **[live-reviewer](https://github.com/khodossss/live-reviewer)**: the relay. It watches the agent's session, runs the reviewer and delivers findings mid-task | ← you are here |
+| **[live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent)**: a ready reviewer profile for the relay | optional, one file |
+
 <p align="center">
   <b>35 s</b> from defect to finding (vs. 304 s) · <b>3</b> agent events built on a defect before it is flagged (vs. 8) ·
   <b>0 %</b> noise by LLM judge, ~5 % in a 20-case control<br>
@@ -33,6 +38,8 @@ claude                     # work as usual: findings arrive on their own
 ```
 
 The reviewer is a headless `claude` session, so the Claude Code CLI must be on `PATH`.
+
+Optional: replace the built-in reviewer with the ready one from [live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent): one file, one command.
 
 <details>
 <summary><b>Codex</b></summary>
@@ -110,13 +117,11 @@ Live Reviewer complements linters and pull request review; it does not replace t
 
 The full walkthrough, from install to several reviewers, is in the [guide](docs/guide.md).
 
-A ready reviewer profile written for this relay lives in its own repository: [live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent).
-
 Without any configuration a built-in reviewer runs on every trigger. `live-reviewer reviewers` shows what is in effect; `live-reviewer reviewers --init` puts a sample reviewer file into the project.
 
 | Where | What it sets |
 |---|---|
-| `.claude/agents/live-reviewer.md` | Replaces the built-in reviewer: an ordinary Claude Code agent file (`name`, `model`, `skills`, instructions) |
+| `.claude/agents/live-reviewer.md` | Replaces the built-in reviewer: an ordinary Claude Code agent file (`name`, `model`, `skills`, instructions). A ready one: [live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent) |
 | `.claude/agents/live-reviewer-*.md` | Adds more reviewers, for example one for SQL or one for security |
 | `live-reviewer.toml` | Which triggers each reviewer runs on, which paths it covers, its minimum severity, extra test commands |
 | `LIVE_REVIEWER_MODEL` | Reviewer model, above the agent file |
