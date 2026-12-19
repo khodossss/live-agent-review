@@ -34,6 +34,8 @@ A review starts on one of four rules:
 
 ## 3. Look at what was recorded
 
+`live-reviewer status` lists the recorded sessions with the number of events, reviews and findings of each.
+
 Everything stays in `.live-reviewer/sessions/<session id>/` of the project:
 
 | File | Content |

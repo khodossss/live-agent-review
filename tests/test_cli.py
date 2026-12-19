@@ -314,3 +314,17 @@ def test_both_blocks_are_a_config_error_for_the_command(
     assert main(["reviewers"]) == 1
     err = capsys.readouterr().err
     assert "[reviewers.default]" in err and "[reviewers.live-reviewer]" in err
+
+
+def test_status_counts_a_recorded_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["status"]) == 0
+    assert "no sessions recorded" in capsys.readouterr().out
+    session = tmp_path / ".live-reviewer" / "sessions" / "s-1"
+    session.mkdir(parents=True)
+    (session / "events.jsonl").write_text("", encoding="utf-8")
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "s-1: events 0, reviews 0, findings 0, with an outcome 0" in out

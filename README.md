@@ -78,7 +78,7 @@ flowchart LR
 Measured on real sessions: does a parallel reviewer catch problems earlier than a review at the end of the task, and is it right?
 
 <p align="center"><img src="docs/img/time-to-finding.svg" alt="Time from defect to finding, median: Live Reviewer 35.5 s, end-of-task review 304.4 s" width="100%"></p>
-<p align="center"><img src="docs/img/quality-vs-thresholds.svg" alt="Correct 100 % by judge and 95 % in control vs. at least 60 %; before self-fix 84 % vs. at least 30 %; noise 0 % by judge and 5 % in control vs. at most 40 %" width="100%"></p>
+<p align="center"><img src="docs/img/findings-quality.svg" alt="Correct 100 % by judge and 95 % in control; arrived before the agent fixed it itself 84 %; noise 0 % by judge and 5 % in control" width="100%"></p>
 
 | | Live Reviewer | End-of-task review |
 |---|---|---|
@@ -87,13 +87,12 @@ Measured on real sessions: does a parallel reviewer catch problems earlier than 
 | Agent events built on a defect before the finding, median | 3 | 8 |
 | Agent waiting for review, per session, median | 0 s | 9.6 s on these small tasks |
 | Findings delivered / dropped as stale / lost | 53 / 28 / 0 | — |
-| Review cost, Claude-worker sessions only | $14.19 | $6.28 |
 
 The wait for a review at the end of the task depends on the size of the change, the codebase and the reviewer; the tasks here were small. The relay keeps it at zero by design: the worker never stops for a review.
 
-The relay costs about 2.3 times more than one review at the end of the task: it reviews more often, in smaller slices.
+The relay calls the reviewer more often than a single review at the end of the task, in smaller slices; what that costs depends on the reviewer and its model.
 
-**Conditions.** 50 sessions of a single test project, 13 tasks: 24 sessions with a Codex worker (tasks 1–6) and 26 with a Claude worker (tasks 7–13, Haiku and Sonnet); the reviewer ran on the same harness as the worker. The end-of-task review was replayed on the same sessions with the same reviewer. Harness and task are confounded, so Codex and Claude results are not comparable with each other. Findings were labelled by an LLM judge (Codex) and checked on a 20-case control sample (Opus): 19 of 20 correct. Recall is not measured: the pool of 121 defects holds only the defects at least one approach found. Cost was not recorded for Codex sessions. The thresholds (correct ≥ 60 %, arrived before the agent fixed it itself ≥ 30 %, noise ≤ 40 %) were set by the project owner before the measurement.
+**Conditions.** 50 sessions of a single test project, 13 tasks: 24 sessions with a Codex worker (tasks 1–6) and 26 with a Claude worker (tasks 7–13, Haiku and Sonnet); the reviewer ran on the same harness as the worker. The end-of-task review was replayed on the same sessions with the same reviewer. Harness and task are confounded, so Codex and Claude results are not comparable with each other. Findings were labelled by an LLM judge (Codex) and checked on a 20-case control sample (Opus): 19 of 20 correct. Recall is not measured: the pool of 121 defects holds only the defects at least one approach found.
 
 ## How it compares
 

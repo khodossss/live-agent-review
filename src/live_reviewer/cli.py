@@ -112,6 +112,38 @@ def _run_reviewers(cwd: Path, init: bool) -> int:
     return 0
 
 
+def _run_status(cwd: Path) -> int:
+    """One line per recorded session, newest last: counts only, no content."""
+    from live_reviewer.store import Store
+
+    root = _relay_root(cwd)
+    store = Store(root)
+    print(f"relay root: {root}")
+    try:
+        sessions = sorted(
+            (p for p in (store.root / "sessions").iterdir() if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+        )
+    except OSError:
+        sessions = []
+    if not sessions:
+        print("no sessions recorded")
+        return 0
+    for path in sessions:
+        name = path.name
+        try:
+            findings = store.findings(name)
+            line = (
+                f"{name}: events {len(store.events(name))}, "
+                f"reviews {len(store.reviews(name))}, findings {len(findings)}, "
+                f"with an outcome {len(store.delivery_ids(name))}"
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            line = f"{name}: unreadable ({exc.__class__.__name__})"
+        print(line)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
     if words[:1] == ["hook"]:
@@ -134,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.command == "reviewers":
         return _run_reviewers(Path.cwd(), args.init)
-    raise NotImplementedError(args.command)
+    return _run_status(Path.cwd())
 
 
 if __name__ == "__main__":

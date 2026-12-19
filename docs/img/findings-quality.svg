@@ -1,62 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" role="img" aria-label="Findings quality against thresholds set before the measurement: correct 100 percent by judge and 95 percent in control, threshold at least 60; arrived before self-fix 84 percent, threshold at least 30; noise 0 percent by judge and 5 percent in control, threshold at most 40">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" role="img" aria-label="Findings quality: correct 100 percent by judge and 95 percent in control; arrived before the agent fixed it itself 84 percent; noise 0 percent by judge and 5 percent in control">
   <style>
     text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
     .bg { fill: #ffffff; stroke: #d0d7de; }
     .t { fill: #1f2328; }
     .m { fill: #59636e; }
     .ax { stroke: #d0d7de; }
-    .th { stroke: #1f2328; }
     .ctl { fill: #ffffff; stroke: #3b82f6; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0d1117; stroke: #30363d; }
       .t { fill: #e6edf3; }
       .m { fill: #9198a1; }
       .ax { stroke: #30363d; }
-      .th { stroke: #e6edf3; }
       .ctl { fill: #0d1117; stroke: #58a6ff; }
     }
   </style>
   <rect class="bg" x="0.5" y="0.5" width="759" height="329" rx="10"/>
-  <text class="t" x="24" y="36" font-size="17" font-weight="700">Findings quality vs. thresholds set before the measurement</text>
+  <text class="t" x="24" y="36" font-size="17" font-weight="700">Findings quality</text>
   <!-- legend -->
   <rect x="24" y="50" width="14" height="12" rx="2" fill="#3b82f6"/>
   <text class="m" x="44" y="61" font-size="13">LLM judge, 81 findings</text>
   <rect class="ctl" x="200" y="50" width="14" height="12" rx="2" stroke-width="1.5"/>
   <text class="m" x="220" y="61" font-size="13">control sample, 20 findings</text>
-  <line class="th" x1="408" y1="56" x2="428" y2="56" stroke-width="2" stroke-dasharray="4 3"/>
-  <text class="m" x="434" y="61" font-size="13">threshold</text>
 
   <!-- scale: x 230..650 = 0..100 % (4.2 px per %) -->
   <line class="ax" x1="230" y1="80" x2="230" y2="276" stroke-width="1"/>
 
-  <!-- Correct: judge 100, control 95, threshold >= 60 -->
+  <!-- Correct: judge 100, control 95 -->
   <text class="t" x="216" y="104" font-size="14" text-anchor="end">Correct</text>
   <text class="m" x="216" y="120" font-size="12" text-anchor="end">higher is better</text>
   <rect x="230" y="90" width="420" height="14" rx="3" fill="#3b82f6"/>
   <text class="t" x="656" y="102" font-size="13" font-weight="700">100 %</text>
   <rect class="ctl" x="230.75" y="108.75" width="398.25" height="12.5" rx="3" stroke-width="1.5"/>
   <text class="t" x="636" y="120" font-size="13">95 %</text>
-  <line class="th" x1="482" y1="84" x2="482" y2="128" stroke-width="2" stroke-dasharray="4 3"/>
-  <text class="m" x="482" y="140" font-size="12" text-anchor="middle">≥ 60 %</text>
 
-  <!-- Before self-fix: 84, threshold >= 30 -->
+  <!-- Before self-fix: 84 -->
   <text class="t" x="216" y="172" font-size="14" text-anchor="end">Arrived before</text>
   <text class="t" x="216" y="188" font-size="14" text-anchor="end">the agent fixed it</text>
   <rect x="230" y="168" width="352.8" height="14" rx="3" fill="#3b82f6"/>
   <text class="t" x="590" y="180" font-size="13" font-weight="700">84 %</text>
-  <line class="th" x1="356" y1="160" x2="356" y2="194" stroke-width="2" stroke-dasharray="4 3"/>
-  <text class="m" x="356" y="206" font-size="12" text-anchor="middle">≥ 30 %</text>
 
-  <!-- Noise: judge 0, control 5, threshold <= 40 -->
+  <!-- Noise: judge 0, control 5 -->
   <text class="t" x="216" y="240" font-size="14" text-anchor="end">Noise</text>
   <text class="m" x="216" y="256" font-size="12" text-anchor="end">lower is better</text>
   <rect x="230" y="226" width="2" height="14" fill="#3b82f6"/>
   <text class="t" x="240" y="238" font-size="13" font-weight="700">0 %</text>
   <rect class="ctl" x="230.75" y="244.75" width="19.5" height="12.5" rx="2" stroke-width="1.5"/>
   <text class="t" x="258" y="256" font-size="13">5 %</text>
-  <line class="th" x1="398" y1="220" x2="398" y2="264" stroke-width="2" stroke-dasharray="4 3"/>
-  <text class="m" x="398" y="276" font-size="12" text-anchor="middle">≤ 40 %</text>
 
   <text class="m" x="24" y="302" font-size="12">Live Reviewer findings, 50 sessions on one test project. Judge: Codex; control: Opus, 19 of 20 correct.</text>
-  <text class="m" x="24" y="318" font-size="12">Thresholds were set by the project owner before measuring. Recall is not measured.</text>
+  <text class="m" x="24" y="318" font-size="12">Recall is not measured.</text>
 </svg>
