@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from live_reviewer import hook, install, triggers
-from live_reviewer.store import Store
+from live_agent_review import hook, install, triggers
+from live_agent_review.store import Store
 
 
 def test_codex_install(tmp_path: Path) -> None:

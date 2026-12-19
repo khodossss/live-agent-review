@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 # Set in the environment of a reviewer session: every hook then does nothing.
-REVIEWER_ENV = "LIVE_REVIEWER_REVIEWER"
+REVIEWER_ENV = "LIVE_AGENT_REVIEW_REVIEWER"
 
 
 class EventType(StrEnum):

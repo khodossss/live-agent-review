@@ -1,5 +1,5 @@
 [project]
-name = "live-reviewer"
+name = "live-agent-review"
 version = "0.1.0"
 description = "Live reviewer for coding agents: a second agent reviews code and process while the worker is still running."
 readme = "README.md"
@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-live-reviewer = "live_reviewer.cli:main"
+live-agent-review = "live_agent_review.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]

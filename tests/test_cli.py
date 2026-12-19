@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from live_reviewer.cli import build_parser, main
+from live_agent_review.cli import build_parser, main
 
 
 @pytest.mark.parametrize("command", ["hook", "install", "status"])
@@ -40,7 +40,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_home: Path) -
     root = tmp_path / "work"
     root.mkdir()
     monkeypatch.chdir(root)
-    monkeypatch.delenv("LIVE_REVIEWER_MODEL", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
     return root
 
 
@@ -54,12 +54,12 @@ def test_reviewers_prints_the_built_in_one_and_the_help(
     assert str(work / ".claude" / "agents") in out
     assert str(isolated_home / ".claude" / "agents") in out
     for word in (
-        "live-reviewer.md",
-        "live-reviewer-<name>",
+        "live-agent-review.md",
+        "live-agent-review-<name>",
         "name",
         "model",
         "skills",
-        "live-reviewer.toml",
+        "live-agent-review.toml",
         "enabled",
         "rules",
         "paths",
@@ -76,44 +76,44 @@ def test_reviewers_prints_each_value_with_its_source(
 ) -> None:
     path = agent(
         work,
-        "live-reviewer-sql.md",
-        "---\nname: live-reviewer-sql\nmodel: opus\nskills: [a, b]\n"
+        "live-agent-review-sql.md",
+        "---\nname: live-agent-review-sql\nmodel: opus\nskills: [a, b]\n"
         "tools: Write\ncolor: red\n---\nCheck the migrations.\n",
     )
-    (work / "live-reviewer.toml").write_text(
-        '[reviewers.live-reviewer-sql]\nrules = ["R2"]\npaths = ["**/*.sql"]\n'
+    (work / "live-agent-review.toml").write_text(
+        '[reviewers.live-agent-review-sql]\nrules = ["R2"]\npaths = ["**/*.sql"]\n'
         'min_severity = "high"\n',
         encoding="utf-8",
     )
     assert main(["reviewers"]) == 0
     out = capsys.readouterr().out
-    assert "live-reviewer-sql" in out and str(path) in out
+    assert "live-agent-review-sql" in out and str(path) in out
     assert "opus" in out and "agent file" in out
     assert "a, b" in out
     assert "21 characters" in out
     assert "R2" in out and "**/*.sql" in out and "high" in out
-    assert "live-reviewer.toml" in out
+    assert "live-agent-review.toml" in out
     assert "tools" in out and "color" in out and "not applied" in out
 
 
 def test_the_model_env_is_shown_as_the_source(
     work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", "haiku")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", "haiku")
     assert main(["reviewers"]) == 0
     out = capsys.readouterr().out
-    assert "haiku" in out and "env LIVE_REVIEWER_MODEL" in out
+    assert "haiku" in out and "env LIVE_AGENT_REVIEW_MODEL" in out
 
 
 def test_a_misnamed_file_is_a_warning_on_stdout_and_code_zero(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = agent(work, "live-reviewer-odd.md", "---\nname: odd\n---\nx")
+    path = agent(work, "live-agent-review-odd.md", "---\nname: odd\n---\nx")
     assert main(["reviewers"]) == 0
     captured = capsys.readouterr()
     assert (
         f"{path}: looks like a reviewer file, but its name is 'odd' "
-        "(must be live-reviewer or live-reviewer-<name>); not used"
+        "(must be live-agent-review or live-agent-review-<name>); not used"
     ) in captured.out + captured.err
     assert "default" in captured.out
 
@@ -125,37 +125,37 @@ def test_a_config_error_prints_the_help_the_error_on_stderr_and_code_one(
     if which == "agent":
         agent(
             work,
-            "live-reviewer-x.md",
-            "---\nname: live-reviewer-x\nskills: 'a b'\n---\n",
+            "live-agent-review-x.md",
+            "---\nname: live-agent-review-x\nskills: 'a b'\n---\n",
         )
     elif which == "toml":
-        (work / "live-reviewer.toml").write_text("[reviewers.a\n", encoding="utf-8")
+        (work / "live-agent-review.toml").write_text("[reviewers.a\n", encoding="utf-8")
     else:
-        agent(work, "live-reviewer-a.md", "---\nname: live-reviewer-d\n---\n")
-        agent(work, "live-reviewer-b.md", "---\nname: live-reviewer-d\n---\n")
+        agent(work, "live-agent-review-a.md", "---\nname: live-agent-review-d\n---\n")
+        agent(work, "live-agent-review-b.md", "---\nname: live-agent-review-d\n---\n")
     assert main(["reviewers"]) == 1
     captured = capsys.readouterr()
-    assert captured.err.startswith("live-reviewer reviewers: ")
-    assert "--init" in captured.out and "live-reviewer.toml" in captured.out
+    assert captured.err.startswith("live-agent-review reviewers: ")
+    assert "--init" in captured.out and "live-agent-review.toml" in captured.out
 
 
 def test_init_creates_the_sample_once(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    target = work / ".claude" / "agents" / "live-reviewer.md"
+    target = work / ".claude" / "agents" / "live-agent-review.md"
     assert main(["reviewers", "--init"]) == 0
     out = capsys.readouterr().out
     assert str(target) in out
     # the explanation is printed, not written into the file
     assert "replaces the built-in reviewer" in out
-    assert "live-reviewer-<name>.md" in out and "adds" in out
+    assert "live-agent-review-<name>.md" in out and "adds" in out
     assert "skills" in out and "not applied" in out
     text = target.read_text(encoding="utf-8")
-    assert text.startswith("---\nname: live-reviewer\n")
-    assert "description:" in text and "Live Reviewer" in text
+    assert text.startswith("---\nname: live-agent-review\n")
+    assert "description:" in text and "Live Agent Review" in text
     assert "tools: Read, Grep, Glob" in text and "model: sonnet" in text
     body = text.split("---\n", 2)[2]
-    assert "skill" not in body.lower() and "Live Reviewer" not in body
+    assert "skill" not in body.lower() and "Live Agent Review" not in body
     target.write_text("mine\n", encoding="utf-8")
     assert main(["reviewers", "--init"]) == 0
     out = capsys.readouterr().out
@@ -164,16 +164,16 @@ def test_init_creates_the_sample_once(
 
 
 def test_the_sample_is_a_valid_reviewer(work: Path, isolated_home: Path) -> None:
-    from live_reviewer import reviewers
+    from live_agent_review import reviewers
 
     assert main(["reviewers", "--init"]) == 0
     (only,) = reviewers.load(work, isolated_home)
-    assert only.name == "live-reviewer" and only.model == "sonnet"
+    assert only.name == "live-agent-review" and only.model == "sonnet"
     assert only.instructions and "tools" in only.ignored
 
 
 def installed_root(base: Path) -> Path:
-    from live_reviewer.install import MARKER
+    from live_agent_review.install import MARKER
 
     settings = base / ".claude" / "settings.local.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
@@ -226,9 +226,9 @@ def test_init_from_a_subdirectory_writes_into_the_root(
     sub.mkdir()
     monkeypatch.chdir(sub)
     assert main(["reviewers", "--init"]) == 0
-    assert (work / ".claude" / "agents" / "live-reviewer.md").is_file()
+    assert (work / ".claude" / "agents" / "live-agent-review.md").is_file()
     assert not (sub / ".claude").exists()
-    assert str(work / ".claude" / "agents" / "live-reviewer.md") in (
+    assert str(work / ".claude" / "agents" / "live-agent-review.md") in (
         capsys.readouterr().out
     )
 
@@ -236,7 +236,7 @@ def test_init_from_a_subdirectory_writes_into_the_root(
 def test_the_help_explains_rules_cost_skills_and_what_to_do(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from live_reviewer import triggers
+    from live_agent_review import triggers
 
     assert main(["reviewers"]) == 0
     out = capsys.readouterr().out
@@ -245,7 +245,8 @@ def test_the_help_explains_rules_cost_skills_and_what_to_do(
     assert str(triggers.MIN_EDIT_EVENTS) in out
     assert str(triggers.FAILURE_STREAK) in out
     assert (
-        "LIVE_REVIEWER_MAX_REVIEWS" in out and str(triggers.DEFAULT_MAX_REVIEWS) in out
+        "LIVE_AGENT_REVIEW_MAX_REVIEWS" in out
+        and str(triggers.DEFAULT_MAX_REVIEWS) in out
     )
     assert "separate model call" in out
     assert "allowed-tools" in out and "permission_denials" in out
@@ -253,8 +254,8 @@ def test_the_help_explains_rules_cost_skills_and_what_to_do(
     root = work
     assert (
         f"To set a reviewer up: create or edit {root}/.claude/agents/"
-        "live-reviewer-<name>.md (header name/model/skills, text = what to "
-        f"check), optionally add a block to {root}/live-reviewer.toml, then run "
+        "live-agent-review-<name>.md (header name/model/skills, text = what to "
+        f"check), optionally add a block to {root}/live-agent-review.toml, then run "
         "this command again and check it exits 0."
     ).replace("/", os.sep) in out.replace("/", os.sep)
 
@@ -266,11 +267,11 @@ def test_a_bad_model_env_is_an_error_with_code_one(
     capsys: pytest.CaptureFixture[str],
     model: str,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", model)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", model)
     assert main(["reviewers"]) == 1
     captured = capsys.readouterr()
-    assert captured.err.startswith("live-reviewer reviewers: ")
-    assert "LIVE_REVIEWER_MODEL" in captured.err and "--init" in captured.out
+    assert captured.err.startswith("live-agent-review reviewers: ")
+    assert "LIVE_AGENT_REVIEW_MODEL" in captured.err and "--init" in captured.out
 
 
 def test_the_help_gives_a_complete_sql_recipe_and_the_default_rule(
@@ -279,14 +280,14 @@ def test_the_help_gives_a_complete_sql_recipe_and_the_default_rule(
     assert main(["reviewers"]) == 0
     out = capsys.readouterr().out
     assert "a reviewer that checks only SQL files for SQL injection" in out
-    assert "live-reviewer-sql.md" in out
-    assert "name: live-reviewer-sql" in out and "model: sonnet" in out
-    assert "[reviewers.live-reviewer-sql]" in out
+    assert "live-agent-review-sql.md" in out
+    assert "name: live-agent-review-sql" in out and "model: sonnet" in out
+    assert "[reviewers.live-agent-review-sql]" in out
     assert 'paths = ["**/*.sql"]' in out
     # the key of a block is the name from the list above
     assert "name of the reviewer" in out
     assert "[reviewers.default] always means the main reviewer" in out
-    assert "[reviewers.live-reviewer] is the same" in out and "not both" in out
+    assert "[reviewers.live-agent-review] is the same" in out and "not both" in out
     assert "[reviewers.default] enabled = false" in out
     assert "may ask the user to confirm" in out
 
@@ -294,26 +295,26 @@ def test_the_help_gives_a_complete_sql_recipe_and_the_default_rule(
 def test_reviewers_says_to_whom_the_default_block_was_applied(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    agent(work, "live-reviewer.md", "---\nname: live-reviewer\n---\nx")
-    (work / "live-reviewer.toml").write_text(
+    agent(work, "live-agent-review.md", "---\nname: live-agent-review\n---\nx")
+    (work / "live-agent-review.toml").write_text(
         '[reviewers.default]\npaths = ["**/*.sql"]\n', encoding="utf-8"
     )
     assert main(["reviewers"]) == 0
     out = capsys.readouterr().out
-    assert "schedule from [reviewers.default], applied to live-reviewer" in out
+    assert "schedule from [reviewers.default], applied to live-agent-review" in out
     assert "paths = **/*.sql" in out
 
 
 def test_both_blocks_are_a_config_error_for_the_command(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    agent(work, "live-reviewer.md", "---\nname: live-reviewer\n---\nx")
-    (work / "live-reviewer.toml").write_text(
-        "[reviewers.default]\n[reviewers.live-reviewer]\n", encoding="utf-8"
+    agent(work, "live-agent-review.md", "---\nname: live-agent-review\n---\nx")
+    (work / "live-agent-review.toml").write_text(
+        "[reviewers.default]\n[reviewers.live-agent-review]\n", encoding="utf-8"
     )
     assert main(["reviewers"]) == 1
     err = capsys.readouterr().err
-    assert "[reviewers.default]" in err and "[reviewers.live-reviewer]" in err
+    assert "[reviewers.default]" in err and "[reviewers.live-agent-review]" in err
 
 
 def test_status_counts_a_recorded_session(
@@ -322,7 +323,7 @@ def test_status_counts_a_recorded_session(
     monkeypatch.chdir(tmp_path)
     assert main(["status"]) == 0
     assert "no sessions recorded" in capsys.readouterr().out
-    session = tmp_path / ".live-reviewer" / "sessions" / "s-1"
+    session = tmp_path / ".live-agent-review" / "sessions" / "s-1"
     session.mkdir(parents=True)
     (session / "events.jsonl").write_text("", encoding="utf-8")
     assert main(["status"]) == 0

@@ -18,7 +18,7 @@ One synchronous call per event does three things, in this order:
    changed (`GIT_OPTIONAL_LOCKS=0`), and all git calls of a snapshot share one
    second;
 2. trigger: ask `triggers` whether a review is due and, if so, start
-   `live-reviewer review` as a detached process, never waiting for it (the
+   `live-agent-review review` as a detached process, never waiting for it (the
    decision reads the review lock and `reviews.jsonl` first and the journal only
    when no review is running; see `triggers`);
 3. deliver: let `delivery` settle earlier printings by the session file the
@@ -38,13 +38,13 @@ Invariants:
   covered without their own guard;
 - a refusal is not lost silently: one line (time, event name, exception type,
   redacted message of at most `ERROR_MESSAGE_CHARS`) is appended to
-  `<root>/.live-reviewer/hook-errors.log`; that attempt is itself guarded and
+  `<root>/.live-agent-review/hook-errors.log`; that attempt is itself guarded and
   silent. No part of the input beyond that message goes there. The root is
   known from `CLAUDE_PROJECT_DIR` or, once the input parsed, from its `cwd`;
   input that does not parse, with no `CLAUDE_PROJECT_DIR`, leaves no trace;
 - a slow call is not lost silently either: when the work inside the process
   took `SLOW_HOOK_SECONDS` or more, one line (time, event name, tool or `-`,
-  `total=<s>s`, `snapshot=<s>s`) is appended to `<root>/.live-reviewer/
+  `total=<s>s`, `snapshot=<s>s`) is appended to `<root>/.live-agent-review/
   hook-slow.log`, guarded and silent like the error line; no part of the input
   goes there. A process the harness kills on its timeout writes nothing: the
   lines show how near the calls come to that limit, not the killed ones;
@@ -66,8 +66,8 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from live_reviewer import capture, delivery, models, redact, triggers, worktree
-from live_reviewer.store import STORE_DIR, Store, append_bytes
+from live_agent_review import capture, delivery, models, redact, triggers, worktree
+from live_agent_review.store import STORE_DIR, Store, append_bytes
 
 REVIEWER_ENV = models.REVIEWER_ENV
 PROJECT_DIR_ENV = "CLAUDE_PROJECT_DIR"

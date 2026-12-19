@@ -1,6 +1,6 @@
 """Session state on disk: the event log and the findings queue.
 
-Lives under `<worker repo>/.live-reviewer/`, one store per repo, keyed by the
+Lives under `<worker repo>/.live-agent-review/`, one store per repo, keyed by the
 worker's session id. Three processes share it: the hook (appends events, takes
 findings to deliver), the reviewer run (reads events, adds findings) and the
 CLI (reads everything). Writes must be safe under that concurrency.
@@ -85,16 +85,17 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from live_reviewer.models import Event, Finding
+from live_agent_review.models import Event, Finding
 
-STORE_DIR = ".live-reviewer"
+STORE_DIR = ".live-agent-review"
 # Its presence in the store turns on debug mode: the review process then keeps
-# the request it sends. `live-reviewer install --debug` creates it, `install` drops it.
+# the request it sends. `live-agent-review install --debug` creates it,
+# `install` drops it.
 DEBUG_MARK = "debug"
 # A review that has not ended by then is cut off; the same number sets when an
-# unreleased lock counts as abandoned (override: `LIVE_REVIEWER_REVIEW_TIMEOUT`).
+# unreleased lock counts as abandoned (override: `LIVE_AGENT_REVIEW_REVIEW_TIMEOUT`).
 REVIEW_TIMEOUT_SECONDS = 300.0
-REVIEW_TIMEOUT_ENV = "LIVE_REVIEWER_REVIEW_TIMEOUT"
+REVIEW_TIMEOUT_ENV = "LIVE_AGENT_REVIEW_REVIEW_TIMEOUT"
 # Slack over the timeout for process start-up and for writing the outcome row.
 STALE_GRACE_SECONDS = 60.0
 # A starter's lock carries `deadline` = `locked_ts` + this until the review

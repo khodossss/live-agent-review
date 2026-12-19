@@ -47,6 +47,6 @@
   <rect class="ctl" x="230.75" y="244.75" width="19.5" height="12.5" rx="2" stroke-width="1.5"/>
   <text class="t" x="258" y="256" font-size="13">5 %</text>
 
-  <text class="m" x="24" y="302" font-size="12">Live Reviewer findings, 50 sessions on one test project. Judge: Codex; control: Opus, 19 of 20 correct.</text>
+  <text class="m" x="24" y="302" font-size="12">Live Agent Review findings, 50 sessions on one test project. Judge: Codex; control: Opus, 19 of 20 correct.</text>
   <text class="m" x="24" y="318" font-size="12">Recall is not measured.</text>
 </svg>

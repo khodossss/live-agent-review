@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 
-from live_reviewer import cli, install
+from live_agent_review import cli, install
 
 EVENTS = ["UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"]
-MARK = "live_reviewer.cli hook"
-EXCLUDES = ["/.live-reviewer/", "/.claude/settings.local.json"]
+MARK = "live_agent_review.cli hook"
+EXCLUDES = ["/.live-agent-review/", "/.claude/settings.local.json"]
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -67,7 +67,7 @@ def test_clean_repo(repo: Path) -> None:
         assert "matcher" not in group
         (handler,) = group["hooks"]
         assert handler["type"] == "command" and handler["timeout"] == 10
-        assert " -I -m live_reviewer.cli hook" in handler["command"]
+        assert " -I -m live_agent_review.cli hook" in handler["command"]
         assert handler["command"].endswith(" 2>/dev/null || true")
         assert "\\" not in handler["command"]
         assert MARK in handler["command"]
@@ -79,7 +79,7 @@ def test_command_is_built_from_hook_argv(repo: Path) -> None:
     run_install(repo)
     command = load(repo)["hooks"]["Stop"][0]["hooks"][0]["command"]
     argv = install.hook_argv()
-    assert argv[1:] == ["-I", "-m", "live_reviewer.cli", "hook"]
+    assert argv[1:] == ["-I", "-m", "live_agent_review.cli", "hook"]
     assert command == install.hook_command()
     assert shlex.split(command) == [
         argv[0].replace("\\", "/"),
@@ -97,7 +97,7 @@ def test_install_prints_interpreter_and_warning(repo: Path) -> None:
 
 
 def test_old_command_without_isolation_is_updated(repo: Path) -> None:
-    old = "/py -m live_reviewer.cli hook"
+    old = "/py -m live_agent_review.cli hook"
     group = {"hooks": [{"type": "command", "command": old, "timeout": 5}]}
     settings_path(repo).parent.mkdir()
     settings_path(repo).write_text(json.dumps({"hooks": {"Stop": [group]}}), "utf-8")
@@ -150,7 +150,7 @@ def test_stale_command_is_updated_in_place(repo: Path) -> None:
         "hooks": [
             {
                 "type": "command",
-                "command": "/old/py -m live_reviewer.cli hook",
+                "command": "/old/py -m live_agent_review.cli hook",
                 "timeout": 60,
             }
         ]
@@ -160,7 +160,7 @@ def test_stale_command_is_updated_in_place(repo: Path) -> None:
     run_install(repo)
     stop = load(repo)["hooks"]["Stop"]
     assert len(stop) == 1
-    assert stop[0]["hooks"][0]["command"] != "/old/py -m live_reviewer.cli hook"
+    assert stop[0]["hooks"][0]["command"] != "/old/py -m live_agent_review.cli hook"
     assert stop[0]["hooks"][0]["timeout"] == install.HOOK_TIMEOUT_SECONDS == 10
 
 
@@ -178,7 +178,7 @@ def test_bad_settings_are_not_touched(repo: Path, content: str) -> None:
     assert (
         not (repo / ".git" / "info" / "exclude")
         .read_text("utf-8")
-        .count("/.live-reviewer/")
+        .count("/.live-agent-review/")
     )
 
 
@@ -238,7 +238,7 @@ def test_tracked_settings_are_refused(repo: Path) -> None:
     code, out, err = run_install(repo)
     assert code == 1 and "tracked" in err
     assert path.read_bytes() == before
-    assert "/.live-reviewer/" not in (repo / ".git" / "info" / "exclude").read_text(
+    assert "/.live-agent-review/" not in (repo / ".git" / "info" / "exclude").read_text(
         "utf-8"
     )
     assert out == ""
@@ -256,7 +256,7 @@ def test_cli_install_runs_in_cwd(
 def test_install_debug_sets_and_plain_install_clears_the_mark(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    mark = repo / ".live-reviewer" / "debug"
+    mark = repo / ".live-agent-review" / "debug"
     monkeypatch.chdir(repo)
     assert cli.main(["install", "--debug"]) == 0
     assert mark.is_file()
@@ -295,19 +295,19 @@ def test_failed_import_check_writes_nothing(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse() -> None:
-        raise install.InstallError("cannot import live_reviewer with -I")
+        raise install.InstallError("cannot import live_agent_review with -I")
 
     monkeypatch.setattr(install, "check_hook_importable", refuse)
     exclude = repo / ".git" / "info" / "exclude"
     before = exclude.read_bytes() if exclude.exists() else b""
     code, out, err = run_install(repo)
-    assert code == 1 and "live_reviewer" in err and out == ""
+    assert code == 1 and "live_agent_review" in err and out == ""
     assert not settings_path(repo).exists()
     assert (exclude.read_bytes() if exclude.exists() else b"") == before
 
 
 def test_debug_is_refused_when_the_store_is_not_excluded(repo: Path) -> None:
-    mark = repo / ".live-reviewer" / "debug"
+    mark = repo / ".live-agent-review" / "debug"
     mark.parent.mkdir()
     mark.touch()
     exclude = repo / ".git" / "info" / "exclude"
@@ -325,14 +325,14 @@ def test_debug_is_refused_outside_git(tmp_path: Path) -> None:
     plain.mkdir()
     out, err = io.StringIO(), io.StringIO()
     assert install.run(plain, out, err, debug=True) == 1
-    assert not (plain / ".live-reviewer" / "debug").exists()
+    assert not (plain / ".live-agent-review" / "debug").exists()
 
 
 def test_install_prints_the_reviewers_hint_after_debug(repo: Path) -> None:
     code, out, _err = run_install(repo)
     assert code == 0
     lines = out.splitlines()
-    command = f"{sys.executable.replace(chr(92), '/')} -m live_reviewer.cli"
+    command = f"{sys.executable.replace(chr(92), '/')} -m live_agent_review.cli"
     hint = f"reviewers: run {command} reviewers to see or set them up"
     assert hint in lines
     assert "-I" not in hint.split()
@@ -344,21 +344,22 @@ def test_install_prints_the_reviewers_hint_after_debug(repo: Path) -> None:
 
 def test_the_hint_quotes_an_interpreter_path_with_a_space() -> None:
     assert install.reviewers_hint("C:/Program Files/Py 3/python.exe") == (
-        'reviewers: run & "C:/Program Files/Py 3/python.exe" -m live_reviewer.cli '
+        'reviewers: run & "C:/Program Files/Py 3/python.exe" -m live_agent_review.cli '
         "reviewers to see or set them up"
     )
     assert install.reviewers_hint("C:/py/python.exe") == (
-        "reviewers: run C:/py/python.exe -m live_reviewer.cli reviewers to see or "
+        "reviewers: run C:/py/python.exe -m live_agent_review.cli reviewers to see or "
         "set them up"
     )
 
 
-def test_merge_takes_over_a_hook_installed_under_the_earlier_name() -> None:
-    from live_reviewer.install import EVENTS, _merge
+@pytest.mark.parametrize("module", ["agent_relay", "live_" + "reviewer"])
+def test_merge_takes_over_a_hook_installed_under_an_earlier_name(module: str) -> None:
+    from live_agent_review.install import EVENTS, _merge
 
-    old = {"type": "command", "command": "py -m agent_relay.cli hook", "timeout": 1}
+    old = {"type": "command", "command": f"py -m {module}.cli hook", "timeout": 1}
     settings = {"hooks": {name: [{"hooks": [dict(old)]}] for name in EVENTS}}
-    _merge(settings, "py -m live_reviewer.cli hook")
+    _merge(settings, "py -m live_agent_review.cli hook")
     for name in EVENTS:
         handlers = [h for g in settings["hooks"][name] for h in g["hooks"]]
-        assert [h["command"] for h in handlers] == ["py -m live_reviewer.cli hook"]
+        assert [h["command"] for h in handlers] == ["py -m live_agent_review.cli hook"]

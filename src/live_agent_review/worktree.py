@@ -132,8 +132,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from live_reviewer.capture import is_secret_file
-from live_reviewer.store import STORE_DIR, Store
+from live_agent_review.capture import is_secret_file
+from live_agent_review.store import STORE_DIR, Store
 
 SNAPSHOT_BUDGET_SECONDS = 1.0
 MAX_NAMED_COPIES = 5

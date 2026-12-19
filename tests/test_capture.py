@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from live_reviewer.capture import event_from_payload
-from live_reviewer.models import EventType
+from live_agent_review.capture import event_from_payload
+from live_agent_review.models import EventType
 
 SENT = "ZZSENTINELZZ"
 
@@ -429,8 +429,8 @@ def test_heredoc_body_is_replaced_by_a_label_with_its_size() -> None:
 
 
 def test_words_after_a_heredoc_still_open_r3() -> None:
-    from live_reviewer import triggers
-    from live_reviewer.models import Event, EventType
+    from live_agent_review import triggers
+    from live_agent_review.models import Event, EventType
 
     got = command_of(f"cat > f.py <<'EOF'\n{BODY}\nEOF\npytest -q")
     run = Event(
@@ -524,7 +524,7 @@ def test_short_or_one_line_literals_are_left_alone() -> None:
 
 
 def test_signature_names_the_shell() -> None:
-    from live_reviewer.capture import strip_bodies
+    from live_agent_review.capture import strip_bodies
 
     assert strip_bodies("echo 1", "bash") == "echo 1"
     assert strip_bodies("echo 1", "powershell") == "echo 1"
@@ -547,8 +547,8 @@ def test_powershell_path_ending_in_a_backslash_does_not_hide_the_value() -> None
 
 
 def test_a_shift_inside_a_quoted_literal_is_not_a_heredoc() -> None:
-    from live_reviewer import triggers
-    from live_reviewer.models import Event, EventType
+    from live_agent_review import triggers
+    from live_agent_review.models import Event, EventType
 
     pad = "\n".join(f"line_{n} = {n} + 1000000" for n in range(12))
     got = command_of(f'python -c "\nx = 1 << n\n{pad}\n"\npytest -q')

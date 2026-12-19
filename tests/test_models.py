@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from live_reviewer.models import (
+from live_agent_review.models import (
     MAX_DIFF_LINES,
     Category,
     Event,

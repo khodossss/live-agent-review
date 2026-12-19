@@ -1,4 +1,4 @@
-"""`live-reviewer install`: put the relay's hooks into the worker repo's settings.
+"""`live-agent-review install`: put the relay's hooks into the worker repo's settings.
 
 Writes to `.claude/settings.local.json` of the repo it runs in (the shared
 `.claude/settings.json` is never touched) and adds the relay's paths to the
@@ -7,11 +7,11 @@ repo-local git exclude list, so none of this reaches a commit.
 Invariants:
 - foreign content stays whole: other keys, other groups and handlers in the
   same events, their order and values are not changed; the relay's own handler
-  is recognised by `live_reviewer.cli hook` in its command;
+  is recognised by `live_agent_review.cli hook` in its command;
 - idempotent: a second run adds nothing; a stale relay handler (for example a
   moved interpreter) is updated in place; when nothing changes the file is not
   rewritten;
-- the hook's interpreter must import `live_reviewer` under `-I`, else install
+- the hook's interpreter must import `live_agent_review` under `-I`, else install
   refuses (`check_hook_importable`): the command's `|| true` would hide it;
 - all or nothing: a settings file that is not valid JSON, has `hooks` or an
   event value of the wrong type, or is tracked by git is reported on stderr
@@ -27,7 +27,7 @@ Invariants:
   when the exclude list is not confirmed to hold the store (no git, or it
   could not be written), `--debug` removes the mark and exits 1 with the
   reason on stderr; the hooks stay installed;
-- a fixed hint about `live-reviewer reviewers` (the interpreter of the hooks,
+- a fixed hint about `live-agent-review reviewers` (the interpreter of the hooks,
   without `-I`) is printed right after `debug:`; install reads no reviewer file.
 """
 
@@ -42,13 +42,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, TextIO
 
-from live_reviewer.store import DEBUG_MARK, STORE_DIR
+from live_agent_review.store import DEBUG_MARK, STORE_DIR
 
 EVENTS = ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
-MARKER = "live_reviewer.cli hook"
-# The command of a hook installed under the project's earlier name: a new
+MARKER = "live_agent_review.cli hook"
+# The command of a hook installed under one of the project's earlier names: a new
 # install takes it over, so the settings do not keep a dead entry beside ours.
-LEGACY_MARKER = "agent_relay.cli hook"
+LEGACY_MARKERS = ("agent_relay.cli hook", "live_reviewer.cli hook")
 # Ceiling of the delay one step can suffer if the relay hangs; the harness
 # aborts the hook when it expires and drops its output. A calm call takes
 # 0.4-0.5 s and one under heavy CPU load 0.5-0.8 s (p90), but a start-up stall
@@ -56,7 +56,7 @@ LEGACY_MARKER = "agent_relay.cli hook"
 # ended at 6.4-6.6 s, past a 5 s limit, and every output was dropped.
 HOOK_TIMEOUT_SECONDS = 10
 SETTINGS = Path(".claude") / "settings.local.json"
-EXCLUDE_LINES = ("/.live-reviewer/", "/.claude/settings.local.json")
+EXCLUDE_LINES = ("/.live-agent-review/", "/.claude/settings.local.json")
 
 
 class InstallError(Exception):
@@ -66,16 +66,16 @@ class InstallError(Exception):
 def hook_argv() -> list[str]:
     """The interpreter call a hook runs; `-I` keeps the worker repo's modules
     (cwd) and `PYTHONPATH` out of the hook's import path."""
-    return [sys.executable, "-I", "-m", "live_reviewer.cli", "hook"]
+    return [sys.executable, "-I", "-m", "live_agent_review.cli", "hook"]
 
 
 def reviewers_hint(interpreter: str) -> str:
-    """The line telling how to run `live-reviewer reviewers` with the interpreter of
+    """The line telling how to run `live-agent-review reviewers` with the interpreter of
     the hooks (without `-I`). PowerShell runs a quoted path only after `&`."""
     command = (
-        f'& "{interpreter}" -m live_reviewer.cli'
+        f'& "{interpreter}" -m live_agent_review.cli'
         if " " in interpreter
-        else f"{interpreter} -m live_reviewer.cli"
+        else f"{interpreter} -m live_agent_review.cli"
     )
     return f"reviewers: run {command} reviewers to see or set them up"
 
@@ -100,7 +100,7 @@ def check_hook_importable() -> None:
     """
     try:
         done = subprocess.run(
-            [sys.executable, "-I", "-c", "import live_reviewer.cli"],
+            [sys.executable, "-I", "-c", "import live_agent_review.cli"],
             capture_output=True,
             check=False,
             timeout=30,
@@ -109,7 +109,7 @@ def check_hook_importable() -> None:
         raise InstallError(f"cannot run {sys.executable} -I: {exc}") from exc
     if done.returncode != 0:
         raise InstallError(
-            f"{sys.executable} does not see live_reviewer with -I; the package "
+            f"{sys.executable} does not see live_agent_review with -I; the package "
             "must be installed into that environment itself, not reached through "
             "PYTHONPATH or the user site"
         )
@@ -136,7 +136,7 @@ def _merge(
                 if (
                     isinstance(handler, dict)
                     and isinstance(handler.get("command"), str)
-                    and any(m in handler["command"] for m in (MARKER, LEGACY_MARKER))
+                    and any(m in handler["command"] for m in (MARKER, *LEGACY_MARKERS))
                 ):
                     ours = handler
                     break
@@ -276,10 +276,10 @@ def run(
             text = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
             _write_atomic(path, text)
     except InstallError as exc:
-        print(f"live-reviewer install: {exc}", file=stderr)
+        print(f"live-agent-review install: {exc}", file=stderr)
         return 1
     except OSError as exc:
-        print(f"live-reviewer install: {exc}", file=stderr)
+        print(f"live-agent-review install: {exc}", file=stderr)
         return 1
     # Exclude list first, then print: a failing print must not leave hooks
     # installed with the journal not excluded from commits.
@@ -292,11 +292,11 @@ def run(
     try:
         _set_debug(root, debug and not refused)
     except OSError as exc:
-        print(f"live-reviewer install: debug mark not changed: {exc}", file=stderr)
+        print(f"live-agent-review install: debug mark not changed: {exc}", file=stderr)
         return 1
     if refused:
         print(
-            "live-reviewer install: debug mode not turned on: the store is not "
+            "live-agent-review install: debug mode not turned on: the store is not "
             f"known to be excluded from commits ({exclude})",
             file=stderr,
         )

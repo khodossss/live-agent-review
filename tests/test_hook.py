@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from live_reviewer import cli, hook
-from live_reviewer.store import Store
+from live_agent_review import cli, hook
+from live_agent_review.store import Store
 
 
 def call(
@@ -25,7 +25,7 @@ def call(
 
 
 def sessions(root: Path) -> list[Path]:
-    base = root / ".live-reviewer" / "sessions"
+    base = root / ".live-agent-review" / "sessions"
     return list(base.rglob("*")) if base.exists() else []
 
 
@@ -63,10 +63,10 @@ def test_reviewer_session_records_nothing(
         {"session_id": "s1", **EVENTS[0]},
         monkeypatch,
         CLAUDE_PROJECT_DIR=str(tmp_path),
-        LIVE_REVIEWER_REVIEWER="1",
+        LIVE_AGENT_REVIEW_REVIEWER="1",
     )
     assert (code, out) == (0, "")
-    assert not (tmp_path / ".live-reviewer").exists()
+    assert not (tmp_path / ".live-agent-review").exists()
 
 
 @pytest.mark.parametrize(
@@ -93,7 +93,7 @@ def test_error_log_has_type_and_redacted_message_only(
 ) -> None:
     bad = {"hook_event_name": "Stop", "session_id": "../x", "prompt": "SECRETBODY"}
     call(bad, monkeypatch, CLAUDE_PROJECT_DIR=str(tmp_path))
-    log = (tmp_path / ".live-reviewer" / "hook-errors.log").read_text("utf-8")
+    log = (tmp_path / ".live-agent-review" / "hook-errors.log").read_text("utf-8")
     assert "ValueError" in log and "Stop" in log
     assert "SECRETBODY" not in log
     assert log.count("\n") == 1
@@ -107,7 +107,7 @@ def test_error_log_message_is_redacted_and_limited(
         monkeypatch,
         CLAUDE_PROJECT_DIR=str(tmp_path),
     )
-    log = (tmp_path / ".live-reviewer" / "hook-errors.log").read_text("utf-8")
+    log = (tmp_path / ".live-agent-review" / "hook-errors.log").read_text("utf-8")
     assert "abc123" not in log
     assert len(log) < 700
 
@@ -115,7 +115,7 @@ def test_error_log_message_is_redacted_and_limited(
 def test_unavailable_store_is_silent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / ".live-reviewer").write_text("i am a file")
+    (tmp_path / ".live-agent-review").write_text("i am a file")
     code, out = call(
         {"session_id": "s1", **EVENTS[0]},
         monkeypatch,
@@ -142,7 +142,7 @@ def test_root_is_found_upwards_from_cwd(
     sub.mkdir(parents=True)
     call({"session_id": "s1", "cwd": str(sub), **EVENTS[0]}, monkeypatch)
     assert len(Store(tmp_path).events("s1")) == 1
-    assert not (sub / ".live-reviewer").exists()
+    assert not (sub / ".live-agent-review").exists()
 
 
 def test_git_file_marks_the_root_too(
@@ -162,7 +162,7 @@ def test_no_git_above_uses_cwd_itself(
     sub.mkdir()
     # Assumes no ".git" between tmp_path and the filesystem root.
     call({"session_id": "s1", "cwd": str(sub), **EVENTS[0]}, monkeypatch)
-    assert (sub / ".live-reviewer" / "sessions" / "s1" / "events.jsonl").is_file()
+    assert (sub / ".live-agent-review" / "sessions" / "s1" / "events.jsonl").is_file()
 
 
 def test_project_dir_wins_over_cwd(
@@ -176,7 +176,7 @@ def test_project_dir_wins_over_cwd(
         CLAUDE_PROJECT_DIR=str(tmp_path),
     )
     assert len(Store(tmp_path).events("s1")) == 1
-    assert not (other / ".live-reviewer").exists()
+    assert not (other / ".live-agent-review").exists()
 
 
 def test_cli_hook_returns_zero_on_bad_input(
@@ -213,7 +213,7 @@ def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "wc"
     root.mkdir()
     _git(root, "init", "-q")
-    (root / ".gitignore").write_text(".live-reviewer/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".live-agent-review/\n", encoding="utf-8")
     (root / "a.py").write_text("x = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -250,7 +250,7 @@ def test_a_read_call_takes_no_snapshot(
     root = _repo(tmp_path)
     base = {"session_id": "s1", "cwd": str(root)}
     call({**base, "hook_event_name": "UserPromptSubmit", "prompt": "go"}, monkeypatch)
-    state = root / ".live-reviewer" / "sessions" / "s1" / "worktree.json"
+    state = root / ".live-agent-review" / "sessions" / "s1" / "worktree.json"
     before = state.read_bytes()
     (root / "made.py").write_text("y = 1\n", encoding="utf-8")
     call(
@@ -299,7 +299,7 @@ def test_an_edit_by_tool_is_not_reported_by_the_next_shell_call(
 def test_a_snapshot_that_raises_still_writes_the_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from live_reviewer import worktree
+    from live_agent_review import worktree
 
     root = _repo(tmp_path)
 
@@ -337,7 +337,7 @@ def test_a_slow_call_leaves_one_line_without_content(
     monkeypatch.setattr(hook, "SLOW_HOOK_SECONDS", 0.0)
     code, out = call({**SHELL_CALL, "cwd": str(root)}, monkeypatch)
     assert (code, out) == (0, "")
-    log = (root / ".live-reviewer" / hook.SLOW_LOG).read_text("utf-8")
+    log = (root / ".live-agent-review" / hook.SLOW_LOG).read_text("utf-8")
     lines = log.splitlines()
     assert len(lines) == 1
     parts = lines[0].split(" ")
@@ -355,7 +355,7 @@ def test_a_fast_call_leaves_no_slow_line(
     root = _repo(tmp_path)
     monkeypatch.setattr(hook, "SLOW_HOOK_SECONDS", 60.0)
     call({**SHELL_CALL, "cwd": str(root)}, monkeypatch)
-    assert not (root / ".live-reviewer" / hook.SLOW_LOG).exists()
+    assert not (root / ".live-agent-review" / hook.SLOW_LOG).exists()
 
 
 def test_a_slow_call_without_a_snapshot_names_no_tool(
@@ -367,7 +367,7 @@ def test_a_slow_call_without_a_snapshot_names_no_tool(
         monkeypatch,
         CLAUDE_PROJECT_DIR=str(tmp_path),
     )
-    line = (tmp_path / ".live-reviewer" / hook.SLOW_LOG).read_text("utf-8")
+    line = (tmp_path / ".live-agent-review" / hook.SLOW_LOG).read_text("utf-8")
     assert line.split(" ")[1:3] == ["Stop", "-"]
     assert " snapshot=0.000s" in line
 
@@ -377,8 +377,8 @@ def test_a_failed_slow_log_is_silent(
 ) -> None:
     root = _repo(tmp_path)
     monkeypatch.setattr(hook, "SLOW_HOOK_SECONDS", 0.0)
-    (root / ".live-reviewer").mkdir(exist_ok=True)
-    (root / ".live-reviewer" / hook.SLOW_LOG).mkdir()  # cannot be appended to
+    (root / ".live-agent-review").mkdir(exist_ok=True)
+    (root / ".live-agent-review" / hook.SLOW_LOG).mkdir()  # cannot be appended to
     code, out = call({**SHELL_CALL, "cwd": str(root)}, monkeypatch)
     assert (code, out) == (0, "")
     assert len(Store(root).events("s1")) == 1
@@ -432,7 +432,7 @@ def test_a_snapshot_budget_spent_on_the_first_copy_is_a_worktree_error(
     import subprocess
     import time
 
-    from live_reviewer import worktree
+    from live_agent_review import worktree
 
     root = _repo(tmp_path)
     _git(root, "worktree", "add", "-q", "-b", "wt", "../wt")

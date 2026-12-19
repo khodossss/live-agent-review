@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from live_reviewer.install import hook_argv
-from live_reviewer.store import Store
+from live_agent_review.install import hook_argv
+from live_agent_review.store import Store
 
 SHADOW = """\
 from pathlib import Path
@@ -32,7 +32,7 @@ def test_hook_runs_as_process_and_ignores_repo_modules(tmp_path: Path) -> None:
         "PYTHONUTF8",
         "PYTHONIOENCODING",
         "PYTHONPATH",
-        "LIVE_REVIEWER_REVIEWER",
+        "LIVE_AGENT_REVIEW_REVIEWER",
     ):
         env.pop(key, None)
     done = subprocess.run(
@@ -55,8 +55,10 @@ def test_the_hook_path_imports_neither_the_reviewers_nor_tomllib(
     tmp_path: Path,
 ) -> None:
     code = (
-        "import sys, live_reviewer.hook, live_reviewer.triggers, live_reviewer.store;"
-        "bad = [m for m in ('live_reviewer.reviewers', 'tomllib') if m in sys.modules];"
+        "import sys, live_agent_review.hook, live_agent_review.triggers;"
+        "import live_agent_review.store;"
+        "bad = [m for m in ('live_agent_review.reviewers', 'tomllib')"
+        " if m in sys.modules];"
         "print(','.join(bad)); sys.exit(1 if bad else 0)"
     )
     done = subprocess.run(
@@ -84,7 +86,7 @@ def test_a_shell_call_in_a_linked_copy_is_seen_by_the_hook_process(
     root = tmp_path / "main"
     root.mkdir()
     _git(root, "init", "-q")
-    (root / ".gitignore").write_text(".live-reviewer/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(".live-agent-review/\n", encoding="utf-8")
     (root / "a.py").write_text("x = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
@@ -104,7 +106,7 @@ def test_a_shell_call_in_a_linked_copy_is_seen_by_the_hook_process(
         "PYTHONUTF8",
         "PYTHONIOENCODING",
         "PYTHONPATH",
-        "LIVE_REVIEWER_REVIEWER",
+        "LIVE_AGENT_REVIEW_REVIEWER",
     ):
         env.pop(key, None)
     done = subprocess.run(

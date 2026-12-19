@@ -1,4 +1,4 @@
-"""Command line: `live-reviewer <command>`."""
+"""Command line: `live-agent-review <command>`."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     # worker's repo named like a stdlib one must not be reachable from it.
     import argparse
 
-    parser = argparse.ArgumentParser(prog="live-reviewer", description=__doc__)
+    parser = argparse.ArgumentParser(prog="live-agent-review", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("hook", help="handle one worker hook event (stdin JSON)")
     review_cmd = commands.add_parser("review", help="run one review of a session")
@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     install_cmd.add_argument(
         "--debug",
         action="store_true",
-        help="keep the redacted request of each review in .live-reviewer "
+        help="keep the redacted request of each review in .live-agent-review "
         "(a plain install turns it off)",
     )
     commands.add_parser("status", help="show sessions, events and findings")
@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--init",
         action="store_true",
-        help="put a sample .claude/agents/live-reviewer.md here, if absent",
+        help="put a sample .claude/agents/live-agent-review.md here, if absent",
     )
     return parser
 
@@ -49,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _run_hook(codex: bool = False) -> int:
     """The hook path: any failure, imports included, ends in exit code 0."""
     try:
-        from live_reviewer import hook
+        from live_agent_review import hook
 
         return hook.run(sys.stdin, sys.stdout, codex=codex)
     except Exception:
@@ -60,7 +60,7 @@ def _relay_root(cwd: Path) -> Path:
     """The working copy the relay is installed in: the nearest ancestor of `cwd`
     (itself included) whose `.claude/settings.local.json` holds our hook command;
     `cwd` when there is none. The review reads the files of that root."""
-    from live_reviewer.install import MARKER
+    from live_agent_review.install import MARKER
 
     for directory in (cwd, *cwd.parents):
         for path in (".claude/settings.local.json", ".codex/hooks.json"):
@@ -74,7 +74,7 @@ def _relay_root(cwd: Path) -> Path:
 
 
 def _run_reviewers(cwd: Path, init: bool) -> int:
-    from live_reviewer import reviewers
+    from live_agent_review import reviewers
 
     root = _relay_root(cwd)
     if init:
@@ -107,14 +107,14 @@ def _run_reviewers(cwd: Path, init: bool) -> int:
     for warning in warnings:
         print(f"warning: {warning}")
     if problem is not None:
-        print(f"live-reviewer reviewers: {problem}", file=sys.stderr)
+        print(f"live-agent-review reviewers: {problem}", file=sys.stderr)
         return 1
     return 0
 
 
 def _run_status(cwd: Path) -> int:
     """One line per recorded session, newest last: counts only, no content."""
-    from live_reviewer.store import Store
+    from live_agent_review.store import Store
 
     root = _relay_root(cwd)
     store = Store(root)
@@ -151,11 +151,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_hook("--codex" in words)
     args = build_parser().parse_args(words)
     if args.command == "review":
-        from live_reviewer import review
+        from live_agent_review import review
 
         return review.run(Path.cwd(), args.session, args.review_id)
     if args.command == "install":
-        from live_reviewer import install
+        from live_agent_review import install
 
         return install.run(
             Path.cwd(),

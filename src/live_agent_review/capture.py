@@ -34,8 +34,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from live_reviewer.models import Event, EventType
-from live_reviewer.redact import redact
+from live_agent_review.models import Event, EventType
+from live_agent_review.redact import redact
 
 # The tail of an error or message must hold a failed-test summary and the last
 # traceback.

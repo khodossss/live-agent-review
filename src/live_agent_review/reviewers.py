@@ -1,17 +1,17 @@
 """Reviewers: agent files of Claude Code plus a schedule.
 
-Read by the review process (`review`) and by `live-reviewer reviewers` (`cli`)
+Read by the review process (`review`) and by `live-agent-review reviewers` (`cli`)
 only. The hook never imports this module: its start-up time must not depend on
 a config file or on `tomllib`.
 
 A reviewer is an agent file in `<repo_root>/.claude/agents/` (source `project`)
 or `<home>/.claude/agents/` (source `user`; `home` is a parameter, `Path.home()`
-by default). A file counts only when its `name` is `live-reviewer` (it replaces
-the built-in reviewer, named `default`) or starts with `live-reviewer-` (it adds
+by default). A file counts only when its `name` is `live-agent-review` (it replaces
+the built-in reviewer, named `default`) or starts with `live-agent-review-` (it adds
 one); with no `name` field the name is the file name without `.md`. Candidates
-are the files `live-reviewer*.md`; one whose name fits neither is not a
+are the files `live-agent-review*.md`; one whose name fits neither is not a
 reviewer and not an error: `scan` returns a warning for it, which only
-`live-reviewer reviewers` shows. Two files of one directory with one name, a name
+`live-agent-review reviewers` shows. Two files of one directory with one name, a name
 that does not match `NAME_PATTERN` or the store's file-name check (it ends up in
 the name of a saved request and in the journal), an unreadable or non-UTF-8
 file, a bad skill name and a body over `MAX_INSTRUCTIONS_CHARS` are a
@@ -27,7 +27,7 @@ printing. `model: inherit` or an empty one is no model. The relay never applies
 `tools`, `permissionMode`, `hooks`, `mcpServers` and the like: a reviewer only
 reads (see `review`).
 
-The schedule is the optional `live-reviewer.toml` of the store root, two tables.
+The schedule is the optional `live-agent-review.toml` of the store root, two tables.
 `triggers` holds `test_commands`, a list of at most 50 non-empty command strings
 that R3 also takes for a test run (read by the hook through `triggers`, checked
 here too: a wrong table is a `ConfigError` with `[triggers]` in its text). The
@@ -58,16 +58,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from live_reviewer import triggers
-from live_reviewer.models import Severity
-from live_reviewer.store import _check_session_id
+from live_agent_review import triggers
+from live_agent_review.models import Severity
+from live_agent_review.store import _check_session_id
 
-CONFIG_FILE = "live-reviewer.toml"
-MODEL_ENV = "LIVE_REVIEWER_MODEL"
+CONFIG_FILE = "live-agent-review.toml"
+MODEL_ENV = "LIVE_AGENT_REVIEW_MODEL"
 DEFAULT_MODEL = "sonnet"
 BUILT_IN = "default"
-REPLACEMENT = "live-reviewer"
-PREFIX = "live-reviewer-"
+REPLACEMENT = "live-agent-review"
+PREFIX = "live-agent-review-"
 MAX_INSTRUCTIONS_CHARS = 20_000
 RULE_NAMES = ("R1", "R2", "R3", "R4")
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -97,7 +97,7 @@ class Reviewer:
     rules: tuple[str, ...] = RULE_NAMES
     paths: tuple[str, ...] = ()
     min_severity: Severity = Severity.INFO
-    schedule_source: str = "default"  # default | live-reviewer.toml
+    schedule_source: str = "default"  # default | live-agent-review.toml
     # The block the schedule came from, when it is not named like the reviewer
     # (`default` for the main reviewer); None without a block.
     schedule_block: str | None = None
@@ -184,7 +184,7 @@ def _check_model(model: str, where: str) -> str:
 
 
 def check_model_env() -> None:
-    """`LIVE_REVIEWER_MODEL`, if set, must be a plain model name: it goes into the
+    """`LIVE_AGENT_REVIEW_MODEL`, if set, must be a plain model name: it goes into the
     arguments of `claude`, which on Windows may be a `.cmd` run through cmd.exe."""
     value = os.environ.get(MODEL_ENV)
     if value:
@@ -460,7 +460,7 @@ def effective_model(reviewer: Reviewer) -> str:
     """The environment, then the agent file, then the built-in default."""
     default = (
         "codex-default"
-        if os.environ.get("LIVE_REVIEWER_REVIEWER_HARNESS") == "codex"
+        if os.environ.get("LIVE_AGENT_REVIEW_REVIEWER_HARNESS") == "codex"
         else DEFAULT_MODEL
     )
     return os.environ.get(MODEL_ENV) or reviewer.model or default
@@ -472,13 +472,13 @@ def model_source(reviewer: Reviewer) -> str:
     return "agent file" if reviewer.model else "built-in default"
 
 
-# -- what `live-reviewer reviewers` prints -------------------------------------
+# -- what `live-agent-review reviewers` prints -------------------------------------
 
 SAMPLE = """\
 ---
-name: live-reviewer
+name: live-agent-review
 description: >-
-  Serves Live Reviewer: checks the work of the working agent as it goes.
+  Serves Live Agent Review: checks the work of the working agent as it goes.
   No need to call it as a subagent.
 tools: Read, Grep, Glob
 model: sonnet
@@ -500,9 +500,9 @@ SAMPLE_NOTES = [
 
 
 def init_sample(base: Path) -> tuple[Path, bool]:
-    """Put `SAMPLE` into `<base>/.claude/agents/live-reviewer.md` unless the file
+    """Put `SAMPLE` into `<base>/.claude/agents/live-agent-review.md` unless the file
     is there. (the path, whether it was created)."""
-    path = base / ".claude" / "agents" / "live-reviewer.md"
+    path = base / ".claude" / "agents" / "live-agent-review.md"
     if path.exists():
         return path, False
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -592,7 +592,7 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         "  Each chosen reviewer is a separate model call and counts against the "
         f"limit {triggers.MAX_REVIEWS_ENV} (default "
         f"{triggers.DEFAULT_MAX_REVIEWS} calls per turn; a turn begins with a prompt).",
-        "  `live-reviewer reviewers --init` puts a sample "
+        "  `live-agent-review reviewers --init` puts a sample "
         f"{REPLACEMENT}.md into .claude/agents/ of the relay root (it never "
         "overwrites).",
         '  Example, "a reviewer that checks only SQL files for SQL injection":',
@@ -606,7 +606,7 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         f"    {repo_root}/{CONFIG_FILE}:",
         f"      [reviewers.{PREFIX}sql]",
         '      paths = ["**/*.sql"]',
-        "  Writing into .claude/agents/ and live-reviewer.toml may ask the user to "
+        "  Writing into .claude/agents/ and live-agent-review.toml may ask the user to "
         "confirm in Claude Code.",
         "  To set a reviewer up: create or edit "
         f"{repo_root}/.claude/agents/{PREFIX}<name>.md (header "

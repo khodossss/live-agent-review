@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from live_reviewer.models import Category, Finding, Severity, file_fingerprint
-from live_reviewer.store import STALE_GRACE_SECONDS, Store
+from live_agent_review.models import Category, Finding, Severity, file_fingerprint
+from live_agent_review.store import STALE_GRACE_SECONDS, Store
 
 
 def finding(n: int, session: str = "s1", **kw: object) -> Finding:
@@ -30,7 +30,7 @@ def finding(n: int, session: str = "s1", **kw: object) -> Finding:
 
 
 def session_dir(root: Path, session: str = "s1") -> Path:
-    return root / ".live-reviewer" / "sessions" / session
+    return root / ".live-agent-review" / "sessions" / session
 
 
 def test_findings_round_trip_in_line_order(tmp_path: Path) -> None:
@@ -204,7 +204,7 @@ def test_file_fingerprint(tmp_path: Path) -> None:
 def _fill(
     store: Store, count: int, prompt_for: dict[int, str] | None = None
 ) -> list[str]:
-    from live_reviewer.models import Event, EventType
+    from live_agent_review.models import Event, EventType
 
     ids = []
     for n in range(count):
@@ -234,7 +234,7 @@ def test_tail_boundary_id_quoted_in_a_prompt_does_not_confuse(tmp_path: Path) ->
 
 
 def test_tail_unknown_boundary_raises(tmp_path: Path) -> None:
-    from live_reviewer.store import UnknownEventError
+    from live_agent_review.store import UnknownEventError
 
     store = Store(tmp_path)
     with pytest.raises(UnknownEventError):
@@ -263,11 +263,11 @@ def test_tail_with_a_far_boundary_is_capped_at_max_lines(tmp_path: Path) -> None
 def test_tail_reads_only_the_end_of_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import live_reviewer.store as store_module
+    import live_agent_review.store as store_module
 
     store = Store(tmp_path)
     ids = _fill(store, 5000)
-    size = (tmp_path / ".live-reviewer/sessions/s1/events.jsonl").stat().st_size
+    size = (tmp_path / ".live-agent-review/sessions/s1/events.jsonl").stat().st_size
     seen: list[int] = []
     real = Path.read_bytes
 
@@ -367,7 +367,7 @@ def test_extend_review_lock_retries_a_denied_replace(
 def test_lock_is_stale_by_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("LIVE_REVIEWER_REVIEW_TIMEOUT", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", raising=False)
     store = Store(tmp_path)
     grace = STALE_GRACE_SECONDS
     # locked long ago, but the deadline was moved out: alive until it passes
@@ -401,7 +401,7 @@ def test_reclaim_waits_out_a_reader_holding_the_lock(
             raise failures.pop()
         real(src, dst)
 
-    monkeypatch.setattr("live_reviewer.store.os.replace", busy_once)
+    monkeypatch.setattr("live_agent_review.store.os.replace", busy_once)
     assert store.reclaim_stale_lock("s1") is True
     assert failures == [] and store.read_review_lock("s1") is None
 

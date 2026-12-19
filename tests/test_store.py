@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from live_reviewer.models import Event, EventType
-from live_reviewer.store import Store, UnknownEventError
+from live_agent_review.models import Event, EventType
+from live_agent_review.store import Store, UnknownEventError
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -27,7 +27,7 @@ def make_event(n: int, session: str = "s1", **data: Any) -> Event:
 
 
 def events_file(tmp_path: Path, session: str = "s1") -> Path:
-    return tmp_path / ".live-reviewer" / "sessions" / session / "events.jsonl"
+    return tmp_path / ".live-agent-review" / "sessions" / session / "events.jsonl"
 
 
 def test_append_and_read_in_order(tmp_path: Path) -> None:
@@ -148,8 +148,8 @@ def test_broken_and_incomplete_lines_are_skipped(tmp_path: Path) -> None:
 CHILD = """
 import sys, time
 from pathlib import Path
-from live_reviewer.models import Event, EventType
-from live_reviewer.store import Store
+from live_agent_review.models import Event, EventType
+from live_agent_review.store import Store
 
 root, proc = Path(sys.argv[1]), int(sys.argv[2])
 count, start_at = int(sys.argv[3]), float(sys.argv[4])
@@ -218,5 +218,5 @@ def test_a_failed_request_write_leaves_no_file(
     with pytest.raises(OSError):
         store.save_request("s1", "r1", "default", "text")
     monkeypatch.undo()
-    assert not list((tmp_path / ".live-reviewer").rglob("r1.*"))
+    assert not list((tmp_path / ".live-agent-review").rglob("r1.*"))
     store.save_request("s1", "r1", "default", "text")  # not blocked by a leftover

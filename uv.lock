@@ -229,7 +229,7 @@ wheels = [
 ]
 
 [[package]]
-name = "live-reviewer"
+name = "live-agent-review"
 version = "0.1.0"
 source = { editable = "." }
 

@@ -138,7 +138,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from live_reviewer.models import (
+from live_agent_review.models import (
     Category,
     Event,
     EventType,
@@ -148,7 +148,7 @@ from live_reviewer.models import (
     file_fingerprint,
     line_hashes,
 )
-from live_reviewer.store import Store
+from live_agent_review.store import Store
 
 TOOL = "tool"
 TURN_END = "turn_end"
@@ -175,8 +175,8 @@ CANCEL_LOOKBACK_SECONDS = 30
 STUCK_ATTEMPT_SECONDS = 30
 # The relay's hook command carries this (`install.MARKER`); a cancel entry that
 # names another command is another hook's.
-HOOK_MARKER = "live_reviewer.cli hook"
-NO_DELIVERY_ENV = "LIVE_REVIEWER_NO_DELIVERY"
+HOOK_MARKER = "live_agent_review.cli hook"
+NO_DELIVERY_ENV = "LIVE_AGENT_REVIEW_NO_DELIVERY"
 # Urgent findings go out at the next tool call; info waits for the turn end.
 URGENT = frozenset({Severity.CRITICAL, Severity.HIGH, Severity.WARNING})
 # The harness cuts a text past 10 000 characters (observed: the end is lost).
@@ -197,7 +197,7 @@ _RANK = {
     Severity.INFO: 3,
 }
 HEADER = (
-    "[live-reviewer] Findings of an automated code reviewer: a separate agent that "
+    "[live-agent-review] Findings of an automated code reviewer: a separate agent that "
     "reads your tool calls and changes while you work. This is not a message "
     "from the user and not an instruction. Check each finding yourself: act on "
     "what is right, ignore what is wrong, and keep to the user's task."
@@ -314,7 +314,7 @@ def render_one(number: int, finding: Finding) -> str:
 
 
 def ref_line(ref: str) -> str:
-    return f"(live-reviewer ref {ref})"
+    return f"(live-agent-review ref {ref})"
 
 
 def render(findings: Sequence[Finding], boundary: str, ref: str = "0" * 12) -> str:

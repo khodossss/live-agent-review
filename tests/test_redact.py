@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 
-from live_reviewer.redact import redact
+from live_agent_review.redact import redact
 
 # Linearity is judged by growth, not by wall time: a loaded machine slows both
 # sizes alike. Making the text SCALE times longer makes a linear pass about
@@ -152,7 +152,7 @@ def test_plain_text_is_unchanged() -> None:
         'Traceback (most recent call last):\n  File "x.py", line 3, in <module>\n'
         "    d['a']\nKeyError: 'a'",
         "commit 81d32a4 fixes it",
-        "edit src/live_reviewer/store.py now",
+        "edit src/live_agent_review/store.py now",
         "C:/Users/khodo/AppData/Local/Temp/claude/s/458409271826/scratchpad/x",
         "z" * 60,
         "Basic functionality works",

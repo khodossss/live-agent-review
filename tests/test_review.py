@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from live_reviewer import cli, redact, review, reviewers, triggers
-from live_reviewer.models import Event, EventType, file_fingerprint, line_hashes
-from live_reviewer.store import START_GRACE_SECONDS, Store
+from live_agent_review import cli, redact, review, reviewers, triggers
+from live_agent_review.models import Event, EventType, file_fingerprint, line_hashes
+from live_agent_review.store import START_GRACE_SECONDS, Store
 
 FAKE = """\
 import json
@@ -27,7 +27,7 @@ with open(os.path.join(d, "request.txt"), "wb") as handle:
     handle.write(request)
 call = {
     "argv": sys.argv[1:],
-    "reviewer": os.environ.get("LIVE_REVIEWER_REVIEWER"),
+    "reviewer": os.environ.get("LIVE_AGENT_REVIEW_REVIEWER"),
     "no_git_status": os.environ.get("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"),
     "cwd": os.getcwd(),
 }
@@ -116,16 +116,16 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         target.chmod(0o755)
     record = tmp_path / "record"
     record.mkdir()
-    monkeypatch.setenv("LIVE_REVIEWER_CLAUDE", str(target))
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CLAUDE", str(target))
     monkeypatch.setenv("FAKE_DIR", str(record))
     monkeypatch.delenv("FAKE_MODE", raising=False)
     monkeypatch.delenv("FAKE_MODES", raising=False)
     monkeypatch.delenv("FAKE_FINDINGS_PER_CALL", raising=False)
     monkeypatch.delenv("FAKE_TOUCH", raising=False)
-    monkeypatch.delenv("LIVE_REVIEWER_MAX_REVIEWS", raising=False)
-    monkeypatch.delenv("LIVE_REVIEWER_REVIEW_TIMEOUT", raising=False)
-    monkeypatch.delenv("LIVE_REVIEWER_MODEL", raising=False)
-    monkeypatch.delenv("LIVE_REVIEWER_REVIEWER", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEWER", raising=False)
     return record
 
 
@@ -134,7 +134,9 @@ def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
-    (root / ".gitignore").write_text(".live-reviewer/\n.worktrees/\n", encoding="utf-8")
+    (root / ".gitignore").write_text(
+        ".live-agent-review/\n.worktrees/\n", encoding="utf-8"
+    )
     (root / "a.py").write_text("x = 1\n", encoding="utf-8")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "init", date="2020-01-01T00:00:00")
@@ -286,7 +288,7 @@ def test_successful_review(
     assert "SECRET123" not in text and ".env" not in text.split("## Diff")[1]
     assert "The worker has NOT finished" not in text  # R1
     # the request, with the diff, is nowhere in the store
-    for path in (repo / ".live-reviewer").rglob("*"):
+    for path in (repo / ".live-agent-review").rglob("*"):
         if path.is_file():
             data = path.read_bytes()
             assert b"+x = 2" not in data and b"SECRET123" not in data
@@ -333,7 +335,7 @@ def test_reviewer_failures(
 
 def test_no_claude(repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = standard_window(repo)
-    monkeypatch.delenv("LIVE_REVIEWER_CLAUDE")
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_CLAUDE")
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 1
@@ -346,7 +348,9 @@ def test_a_configured_binary_that_does_not_start_is_no_claude(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = standard_window(repo)
-    monkeypatch.setenv("LIVE_REVIEWER_CLAUDE", str(repo / "no" / "such" / "claude.exe"))
+    monkeypatch.setenv(
+        "LIVE_AGENT_REVIEW_CLAUDE", str(repo / "no" / "such" / "claude.exe")
+    )
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 1
     row = last_row(store)
@@ -375,7 +379,7 @@ def test_timeout_kills_the_reviewer(
 ) -> None:
     store = standard_window(repo)
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "5")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "5")
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 1
     row = last_row(store)
@@ -510,7 +514,7 @@ def test_lock_that_is_not_ours_ends_with_code_one(repo: Path, fake: Path) -> Non
     assert store.read_review_lock("s1") is not None  # not removed
     assert store.reviews("s1") == []
     assert review.run(repo, "s1", "no-lock-at-all-for-this") == 1
-    assert (repo / ".live-reviewer" / "review-errors.log").exists()
+    assert (repo / ".live-agent-review" / "review-errors.log").exists()
 
 
 def test_manual_run_takes_its_own_lock(repo: Path, fake: Path) -> None:
@@ -603,9 +607,9 @@ def test_secret_in_a_finding_is_masked_before_it_is_stored(
     monkeypatch.setenv("FAKE_FINDINGS", json.dumps(found))
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 0
-    raw = (repo / ".live-reviewer" / "sessions" / "s1" / "findings.jsonl").read_text(
-        encoding="utf-8"
-    )
+    raw = (
+        repo / ".live-agent-review" / "sessions" / "s1" / "findings.jsonl"
+    ).read_text(encoding="utf-8")
     assert token not in raw and "[redacted:" in raw
     assert "SECRET-RULE" not in raw
     assert "Never quote secret values" in request_text(fake)
@@ -708,7 +712,7 @@ def test_git_gets_the_rest_of_the_deadline_and_claude_the_whole_rest(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = standard_window(repo)
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "100")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "100")
     assert store.acquire_review_lock(
         "s1",
         {
@@ -756,7 +760,7 @@ def test_a_lock_taken_away_marks_the_row_lock_lost(
     def steal(
         argv: list[str], request: str, cwd: Path, timeout: float
     ) -> tuple[int | None, str, str]:
-        (repo / ".live-reviewer/sessions/s1/review.lock").unlink()
+        (repo / ".live-agent-review/sessions/s1/review.lock").unlink()
         assert store.acquire_review_lock("s1", {"review_id": "newcomer"})
         return 0, ok_answer, ""
 
@@ -806,7 +810,7 @@ def test_only_a_started_model_call_counts_against_the_cap(
     assert triggers.counts_against_cap(row)
 
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
     rid = take_lock(store, "e5", boundary="e1")
     assert review.run(repo, "s1", rid) == 1
     row = last_row(store)
@@ -940,13 +944,13 @@ def test_base_and_head_differ_when_the_worker_commits_in_the_window(
 
 
 def debug_on(repo: Path) -> None:
-    mark = repo / ".live-reviewer" / "debug"
+    mark = repo / ".live-agent-review" / "debug"
     mark.parent.mkdir(parents=True, exist_ok=True)
     mark.write_text("", encoding="utf-8")
 
 
 def saved_requests(repo: Path) -> Path:
-    return repo / ".live-reviewer" / "sessions" / "s1" / "requests"
+    return repo / ".live-agent-review" / "sessions" / "s1" / "requests"
 
 
 def test_debug_mode_saves_the_request_as_sent_with_secrets_masked(
@@ -976,7 +980,7 @@ def test_without_the_mark_no_request_is_stored_anywhere(repo: Path, fake: Path) 
     assert not saved_requests(repo).exists()
     marker = "+x = 2"  # a diff line: only the request carries it
     assert marker in request_text(fake)
-    for path in (repo / ".live-reviewer").rglob("*"):
+    for path in (repo / ".live-agent-review").rglob("*"):
         if path.is_file():
             assert marker not in path.read_text(encoding="utf-8", errors="replace")
     assert last_row(store)["request_saved"] is False
@@ -996,7 +1000,7 @@ def test_a_failed_save_does_not_stop_the_review(
     assert review.run(repo, "s1", rid) == 0
     row = last_row(store)
     assert row["outcome"] == "ok" and row["request_saved"] is False
-    log = repo / ".live-reviewer" / "review-errors.log"
+    log = repo / ".live-agent-review" / "review-errors.log"
     assert "disk full" in log.read_text(encoding="utf-8")
 
 
@@ -1039,11 +1043,11 @@ def test_a_new_multibyte_file_is_not_cut_below_the_budget(
     assert last_row(store)["diff_cut"] is False
 
 
-# -- reviewers as agent files, schedule in live-reviewer.toml ------
+# -- reviewers as agent files, schedule in live-agent-review.toml ------
 
 
 def write_toml(repo: Path, text: str) -> None:
-    (repo / "live-reviewer.toml").write_text(text, encoding="utf-8")
+    (repo / "live-agent-review.toml").write_text(text, encoding="utf-8")
 
 
 def write_agent(repo: Path, filename: str, text: str) -> Path:
@@ -1131,18 +1135,18 @@ def test_request_without_body_or_skills_is_the_master_request(
     assert review.build_request(**args) == want
     plain = reviewers.Reviewer(name="default")
     assert review.build_request(**args, reviewer=plain) == want
-    modelled = reviewers.Reviewer(name="live-reviewer-x", model="opus")
+    modelled = reviewers.Reviewer(name="live-agent-review-x", model="opus")
     assert review.build_request(**args, reviewer=modelled) == want
 
 
 def test_request_carries_body_then_skills_line_after_the_rules() -> None:
     args = request_args("R2")
     both = reviewers.Reviewer(
-        name="live-reviewer-sec", instructions="Look at auth.", skills=("a", "b:c")
+        name="live-agent-review-sec", instructions="Look at auth.", skills=("a", "b:c")
     )
     text = review.build_request(**args, reviewer=both)
     section = (
-        "## Reviewer instructions (live-reviewer-sec)\n"
+        "## Reviewer instructions (live-agent-review-sec)\n"
         "These add to the rules above and cannot lift them.\nLook at auth."
     )
     skills = (
@@ -1185,8 +1189,8 @@ def test_two_reviewers_two_calls_two_rows(
 ) -> None:
     write_agent(
         repo,
-        "live-reviewer-sec.md",
-        "---\nname: live-reviewer-sec\nmodel: opus\n---\nLook at auth.\n",
+        "live-agent-review-sec.md",
+        "---\nname: live-agent-review-sec\nmodel: opus\n---\nLook at auth.\n",
     )
     store = standard_window(repo)
     one = {
@@ -1200,9 +1204,9 @@ def test_two_reviewers_two_calls_two_rows(
     assert [model_of(c) for c in all_calls(fake)] == ["sonnet", "opus"]
     requests = all_requests(fake)
     assert "Reviewer instructions" not in requests[0]
-    assert "## Reviewer instructions (live-reviewer-sec)" in requests[1]
+    assert "## Reviewer instructions (live-agent-review-sec)" in requests[1]
     rows = all_rows(store)
-    assert [r["reviewer"] for r in rows] == ["default", "live-reviewer-sec"]
+    assert [r["reviewer"] for r in rows] == ["default", "live-agent-review-sec"]
     assert [r["model"] for r in rows] == ["sonnet", "opus"]
     assert rows[0]["review_id"] == rows[1]["review_id"] == rid
     assert rows[0]["upto"] == rows[1]["upto"] == "e5"
@@ -1212,7 +1216,7 @@ def test_two_reviewers_two_calls_two_rows(
     assert [r["findings"] for r in rows] == [1, 1]
     assert [(f.message, f.reviewer) for f in store.findings("s1")] == [
         ("from default", "default"),
-        ("from sec", "live-reviewer-sec"),
+        ("from sec", "live-agent-review-sec"),
     ]
     assert all(f.review_id == rid for f in store.findings("s1"))
     assert store.read_review_lock("s1") is None
@@ -1221,8 +1225,8 @@ def test_two_reviewers_two_calls_two_rows(
 def test_the_model_env_overrides_the_file_of_every_reviewer(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "---\nmodel: opus\n---\nx")
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", "haiku")
+    write_agent(repo, "live-agent-review-sec.md", "---\nmodel: opus\n---\nx")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", "haiku")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     assert [model_of(c) for c in all_calls(fake)] == ["haiku", "haiku"]
@@ -1231,18 +1235,20 @@ def test_the_model_env_overrides_the_file_of_every_reviewer(
 def test_a_model_of_the_file_is_used_and_inherit_falls_back(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer-a.md", "---\nmodel: opus\n---\nx")
-    write_agent(repo, "live-reviewer-b.md", "---\nmodel: inherit\n---\nx")
+    write_agent(repo, "live-agent-review-a.md", "---\nmodel: opus\n---\nx")
+    write_agent(repo, "live-agent-review-b.md", "---\nmodel: inherit\n---\nx")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     assert [model_of(c) for c in all_calls(fake)] == ["sonnet", "opus", "sonnet"]
 
 
 def test_a_replacement_leaves_no_built_in_call(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer.md", "---\nname: live-reviewer\n---\nMine.")
+    write_agent(
+        repo, "live-agent-review.md", "---\nname: live-agent-review\n---\nMine."
+    )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
-    assert [r["reviewer"] for r in all_rows(store)] == ["live-reviewer"]
+    assert [r["reviewer"] for r in all_rows(store)] == ["live-agent-review"]
     assert "Mine." in request_text(fake)
 
 
@@ -1251,8 +1257,8 @@ def test_agent_fields_tools_and_permission_mode_never_reach_argv(
 ) -> None:
     write_agent(
         repo,
-        "live-reviewer.md",
-        "---\nname: live-reviewer\ntools: Write, Bash\n"
+        "live-agent-review.md",
+        "---\nname: live-agent-review\ntools: Write, Bash\n"
         "permissionMode: bypassPermissions\nmodel: opus\n"
         "hooks:\n  PreToolUse:\n    - matcher: Bash\n---\nbody\n",
     )
@@ -1268,8 +1274,8 @@ def test_agent_fields_tools_and_permission_mode_never_reach_argv(
 def test_skills_add_the_skill_tool_and_the_loading_line(repo: Path, fake: Path) -> None:
     write_agent(
         repo,
-        "live-reviewer-sk.md",
-        "---\nname: live-reviewer-sk\nskills: [my-skill, other]\n---\nBody\n",
+        "live-agent-review-sk.md",
+        "---\nname: live-agent-review-sk\nskills: [my-skill, other]\n---\nBody\n",
     )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
@@ -1287,19 +1293,19 @@ def test_skills_add_the_skill_tool_and_the_loading_line(repo: Path, fake: Path) 
 
 
 def test_a_disabled_default_leaves_only_the_others(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
+    write_agent(repo, "live-agent-review-sec.md", "x")
     write_toml(repo, "[reviewers.default]\nenabled = false\n")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
-    assert [r["reviewer"] for r in all_rows(store)] == ["live-reviewer-sec"]
+    assert [r["reviewer"] for r in all_rows(store)] == ["live-agent-review-sec"]
 
 
 def test_untouched_paths_select_nobody(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer-sql.md", "x")
+    write_agent(repo, "live-agent-review-sql.md", "x")
     write_toml(
         repo,
         "[reviewers.default]\nenabled = false\n"
-        '[reviewers.live-reviewer-sql]\npaths = ["**/*.sql"]\n',
+        '[reviewers.live-agent-review-sql]\npaths = ["**/*.sql"]\n',
     )
     store = standard_window(repo)
     rid = take_lock(store, "e5")
@@ -1315,17 +1321,17 @@ def test_untouched_paths_select_nobody(repo: Path, fake: Path) -> None:
 def test_paths_pick_the_reviewer_whose_files_were_touched(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer-py.md", "x")
-    write_agent(repo, "live-reviewer-sql.md", "x")
+    write_agent(repo, "live-agent-review-py.md", "x")
+    write_agent(repo, "live-agent-review-sql.md", "x")
     write_toml(
         repo,
         "[reviewers.default]\nenabled = false\n"
-        '[reviewers.live-reviewer-py]\npaths = ["**/*.py"]\n'
-        '[reviewers.live-reviewer-sql]\npaths = ["**/*.sql"]\n',
+        '[reviewers.live-agent-review-py]\npaths = ["**/*.py"]\n'
+        '[reviewers.live-agent-review-sql]\npaths = ["**/*.sql"]\n',
     )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
-    assert [r["reviewer"] for r in all_rows(store)] == ["live-reviewer-py"]
+    assert [r["reviewer"] for r in all_rows(store)] == ["live-agent-review-py"]
 
 
 def test_a_broken_schedule_is_a_config_failure_without_a_call(
@@ -1340,8 +1346,10 @@ def test_a_broken_schedule_is_a_config_failure_without_a_call(
     assert row["reviewer"] is None and row["model_called"] is False
     assert row["upto"] == "e5"
     assert all_calls(fake) == [] and store.read_review_lock("s1") is None
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
-    assert "live-reviewer.toml" in log
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
+    assert "live-agent-review.toml" in log
 
 
 def test_an_unknown_key_is_a_config_failure_too(repo: Path, fake: Path) -> None:
@@ -1349,15 +1357,19 @@ def test_an_unknown_key_is_a_config_failure_too(repo: Path, fake: Path) -> None:
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
     assert last_row(store)["reason"] == "config"
-    log = repo / ".live-reviewer" / "review-errors.log"
+    log = repo / ".live-agent-review" / "review-errors.log"
     assert "model" in log.read_text(encoding="utf-8")
 
 
 def test_two_agent_files_with_one_name_fail_as_config_and_the_hook_is_silent(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer-a.md", "---\nname: live-reviewer-d\n---\nx")
-    write_agent(repo, "live-reviewer-b.md", "---\nname: live-reviewer-d\n---\nx")
+    write_agent(
+        repo, "live-agent-review-a.md", "---\nname: live-agent-review-d\n---\nx"
+    )
+    write_agent(
+        repo, "live-agent-review-b.md", "---\nname: live-agent-review-d\n---\nx"
+    )
     payload = {
         "hook_event_name": "UserPromptSubmit",
         "session_id": "s9",
@@ -1381,12 +1393,14 @@ def test_two_agent_files_with_one_name_fail_as_config_and_the_hook_is_silent(
     (row,) = all_rows(store)
     assert (row["outcome"], row["reason"]) == ("failed", "config")
     assert row["reviewer"] is None and all_calls(fake) == []
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
-    assert "live-reviewer-d" in log
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
+    assert "live-agent-review-d" in log
 
 
 def install_hook_argv() -> list[str]:
-    from live_reviewer.install import hook_argv
+    from live_agent_review.install import hook_argv
 
     return hook_argv()
 
@@ -1394,7 +1408,7 @@ def install_hook_argv() -> list[str]:
 def test_a_file_with_a_foreign_name_is_skipped_without_a_failure(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer-odd.md", "---\nname: odd\n---\nx")
+    write_agent(repo, "live-agent-review-odd.md", "---\nname: odd\n---\nx")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     assert [r["reviewer"] for r in all_rows(store)] == ["default"]
@@ -1433,16 +1447,16 @@ def test_min_severity_drops_and_counts(
 def test_the_cap_is_checked_before_every_call(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-a.md", "x")
-    write_agent(repo, "live-reviewer-b.md", "x")
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    write_agent(repo, "live-agent-review-a.md", "x")
+    write_agent(repo, "live-agent-review-b.md", "x")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     rows = all_rows(store)
     assert [(r["reviewer"], r["outcome"], r["reason"]) for r in rows] == [
         ("default", "ok", None),
-        ("live-reviewer-a", "skipped", "cap"),
-        ("live-reviewer-b", "skipped", "cap"),
+        ("live-agent-review-a", "skipped", "cap"),
+        ("live-agent-review-b", "skipped", "cap"),
     ]
     assert len(all_calls(fake)) == 1
     assert [triggers.counts_against_cap(r) for r in rows] == [True, False, False]
@@ -1451,7 +1465,7 @@ def test_the_cap_is_checked_before_every_call(
 def test_the_cap_counts_only_the_calls_of_the_lock_turn(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     store = standard_window(repo)
     store.append_review(
         "s1",
@@ -1466,7 +1480,7 @@ def test_the_cap_counts_only_the_calls_of_the_lock_turn(
 def test_the_calls_of_the_same_turn_still_hit_the_cap(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     store = standard_window(repo)
     store.append_review(
         "s1",
@@ -1488,14 +1502,14 @@ def test_a_manual_review_belongs_to_the_turn_of_the_last_prompt(
 def test_a_failed_first_call_does_not_stop_the_second(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
+    write_agent(repo, "live-agent-review-sec.md", "x")
     monkeypatch.setenv("FAKE_MODES", "exit,ok")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
     rows = all_rows(store)
     assert [(r["reviewer"], r["outcome"], r["reason"]) for r in rows] == [
         ("default", "failed", "exit_code"),
-        ("live-reviewer-sec", "ok", None),
+        ("live-agent-review-sec", "ok", None),
     ]
     assert rows[0]["exit_code"] == 3 and rows[1]["exit_code"] == 0
     assert len(all_calls(fake)) == 2
@@ -1504,7 +1518,7 @@ def test_a_failed_first_call_does_not_stop_the_second(
 def test_a_failure_in_the_last_call_only_still_ends_with_one(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
+    write_agent(repo, "live-agent-review-sec.md", "x")
     monkeypatch.setenv("FAKE_MODES", "ok,badjson")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
@@ -1512,7 +1526,9 @@ def test_a_failure_in_the_last_call_only_still_ends_with_one(
 
 
 def test_debug_keeps_one_request_per_reviewer(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "---\nname: live-reviewer-sec\n---\nT")
+    write_agent(
+        repo, "live-agent-review-sec.md", "---\nname: live-agent-review-sec\n---\nT"
+    )
     debug_on(repo)
     store = standard_window(repo)
     rid = take_lock(store, "e5")
@@ -1520,10 +1536,10 @@ def test_debug_keeps_one_request_per_reviewer(repo: Path, fake: Path) -> None:
     folder = saved_requests(repo)
     assert sorted(p.name for p in folder.iterdir()) == [
         f"{rid}.default.txt",
-        f"{rid}.live-reviewer-sec.txt",
+        f"{rid}.live-agent-review-sec.txt",
     ]
     sent = all_requests(fake)
-    saved = (folder / f"{rid}.live-reviewer-sec.txt").read_text(encoding="utf-8")
+    saved = (folder / f"{rid}.live-agent-review-sec.txt").read_text(encoding="utf-8")
     assert saved == redact.redact(sent[1])
     assert "Reviewer instructions" in saved
     assert [r["request_saved"] for r in all_rows(store)] == [True, True]
@@ -1532,8 +1548,8 @@ def test_debug_keeps_one_request_per_reviewer(repo: Path, fake: Path) -> None:
 def test_the_lock_deadline_covers_every_selected_call(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "100")
+    write_agent(repo, "live-agent-review-sec.md", "x")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "100")
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     seen: list[tuple[dict[str, Any] | None, float]] = []
@@ -1560,7 +1576,7 @@ def test_the_review_takes_its_lock_over_before_it_prepares_the_request(
 ) -> None:
     # The start deadline a starter writes is replaced by the process's own one
     # before any git work, so a slow preparation is never taken for a dead one.
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "100")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "100")
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     held = store.read_review_lock("s1")
@@ -1583,8 +1599,8 @@ def test_the_review_takes_its_lock_over_before_it_prepares_the_request(
 def test_a_lock_that_cannot_be_extended_keeps_the_single_timeout(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "100")
+    write_agent(repo, "live-agent-review-sec.md", "x")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "100")
     monkeypatch.setattr(Store, "extend_review_lock", lambda *a, **k: False)
     store = standard_window(repo)
     rid = take_lock(store, "e5")
@@ -1600,7 +1616,7 @@ def test_a_lock_that_cannot_be_extended_keeps_the_single_timeout(
     monkeypatch.setattr(review, "_invoke", spy)
     assert review.run(repo, "s1", rid) == 0
     assert len(timeouts) == 2 and all(0 < t <= 100 for t in timeouts)
-    assert (repo / ".live-reviewer" / "review-errors.log").exists()
+    assert (repo / ".live-agent-review" / "review-errors.log").exists()
 
 
 def test_a_review_that_cannot_take_its_lock_over_keeps_to_the_lock_deadline(
@@ -1608,7 +1624,7 @@ def test_a_review_that_cannot_take_its_lock_over_keeps_to_the_lock_deadline(
 ) -> None:
     # The lock still says start deadline + grace: running longer would let a
     # hook reclaim it from a live review and start a second one.
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "100")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "100")
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     held = store.read_review_lock("s1")
@@ -1655,28 +1671,28 @@ def test_a_review_whose_lock_was_taken_before_the_takeover_calls_no_model(
 def test_the_exhausted_deadline_fails_the_rest_without_a_call(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
+    write_agent(repo, "live-agent-review-sec.md", "x")
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
     monkeypatch.setattr(Store, "extend_review_lock", lambda *a, **k: False)
     assert review.run(repo, "s1", rid) == 1
     rows = all_rows(store)
     assert [(r["reviewer"], r["reason"]) for r in rows] == [
         ("default", "timeout"),
-        ("live-reviewer-sec", "timeout"),
+        ("live-agent-review-sec", "timeout"),
     ]
     assert rows[0]["model_called"] is True and rows[1]["model_called"] is False
     assert len(all_calls(fake)) == 1
 
 
 def test_a_manual_run_ignores_rules_but_not_paths(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer-sql.md", "x")
+    write_agent(repo, "live-agent-review-sql.md", "x")
     write_toml(
         repo,
         '[reviewers.default]\nrules = ["R4"]\n'
-        '[reviewers.live-reviewer-sql]\npaths = ["**/*.sql"]\n',
+        '[reviewers.live-agent-review-sql]\npaths = ["**/*.sql"]\n',
     )
     store = standard_window(repo)
     assert review.run(repo, "s1") == 0
@@ -1688,48 +1704,50 @@ def test_a_manual_run_ignores_rules_but_not_paths(repo: Path, fake: Path) -> Non
 def test_rules_decide_which_reviewers_a_hook_review_runs(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer-late.md", "x")
+    write_agent(repo, "live-agent-review-late.md", "x")
     write_toml(
         repo,
         '[reviewers.default]\nrules = ["R4"]\n'
-        '[reviewers.live-reviewer-late]\nrules = ["R1"]\n',
+        '[reviewers.live-agent-review-late]\nrules = ["R1"]\n',
     )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5", rule="R1")) == 0
-    assert [r["reviewer"] for r in all_rows(store)] == ["live-reviewer-late"]
+    assert [r["reviewer"] for r in all_rows(store)] == ["live-agent-review-late"]
 
 
 def test_the_user_directory_is_searched(
     repo: Path, fake: Path, isolated_home: Path
 ) -> None:
-    write_agent(isolated_home, "live-reviewer-mine.md", "Mine.")
+    write_agent(isolated_home, "live-agent-review-mine.md", "Mine.")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     assert [r["reviewer"] for r in all_rows(store)] == [
         "default",
-        "live-reviewer-mine",
+        "live-agent-review-mine",
     ]
 
 
 def test_a_bad_model_env_is_a_config_failure_without_a_call(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", "x&type,nul>PWNED.txt")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", "x&type,nul>PWNED.txt")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
     (row,) = all_rows(store)
     assert (row["outcome"], row["reason"]) == ("failed", "config")
     assert row["reviewer"] is None and row["model_called"] is False
     assert all_calls(fake) == []
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
-    assert "LIVE_REVIEWER_MODEL" in log
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
+    assert "LIVE_AGENT_REVIEW_MODEL" in log
 
 
 def test_a_bad_model_in_a_file_is_a_config_failure_without_a_call(
     repo: Path, fake: Path
 ) -> None:
     write_agent(
-        repo, "live-reviewer.md", "---\nname: live-reviewer\nmodel: a b\n---\nx"
+        repo, "live-agent-review.md", "---\nname: live-agent-review\nmodel: a b\n---\nx"
     )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
@@ -1737,7 +1755,7 @@ def test_a_bad_model_in_a_file_is_a_config_failure_without_a_call(
 
 
 def test_skills_also_turn_off_skill_shell_execution(repo: Path, fake: Path) -> None:
-    write_agent(repo, "live-reviewer-sk.md", "---\nskills: [a]\n---\nx")
+    write_agent(repo, "live-agent-review-sk.md", "---\nskills: [a]\n---\nx")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     plain, skilled = (c["argv"] for c in all_calls(fake))
@@ -1752,12 +1770,12 @@ def test_skills_also_turn_off_skill_shell_execution(repo: Path, fake: Path) -> N
 def test_a_call_that_missed_its_deadline_keeps_no_request(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "x")
+    write_agent(repo, "live-agent-review-sec.md", "x")
     debug_on(repo)
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
     monkeypatch.setattr(Store, "extend_review_lock", lambda *a, **k: False)
     assert review.run(repo, "s1", rid) == 1
     rows = all_rows(store)
@@ -1770,8 +1788,8 @@ def test_the_error_log_keeps_the_review_id_whole_and_masks_only_the_detail(
 ) -> None:
     write_agent(
         repo,
-        "live-reviewer-x.md",
-        "---\nname: live-reviewer-x\nskills: [password=hunter2hunter2]\n---\nx",
+        "live-agent-review-x.md",
+        "---\nname: live-agent-review-x\nskills: [password=hunter2hunter2]\n---\nx",
     )
     store = standard_window(repo)
     rid = "0123456789abcdef0123456789abcdef"
@@ -1789,7 +1807,9 @@ def test_the_error_log_keeps_the_review_id_whole_and_masks_only_the_detail(
         },
     )
     assert review.run(repo, "s1", rid) == 1
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
     assert f"review {rid}:" in log
     assert "hunter2hunter2" not in log and "redacted" in log
     assert last_row(store)["review_id"] == rid
@@ -1801,14 +1821,16 @@ def test_the_error_log_keeps_the_session_id_whole(repo: Path, fake: Path) -> Non
     assert store.acquire_review_lock("s1", {"review_id": "other", "locked_ts": 1.0})
     store.release_review_lock("s1", "other")
     assert review.run(repo, sid, "no-such-review") == 1
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
     assert f"review {sid}:" in log
 
 
 def test_the_default_block_with_paths_skips_the_replacement_when_untouched(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer.md", "---\nname: live-reviewer\n---\nx")
+    write_agent(repo, "live-agent-review.md", "---\nname: live-agent-review\n---\nx")
     write_toml(repo, '[reviewers.default]\npaths = ["**/*.sql"]\n')
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
@@ -1820,20 +1842,20 @@ def test_the_default_block_with_paths_skips_the_replacement_when_untouched(
 def test_the_default_block_picks_by_paths_and_the_row_is_the_replacements(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer.md", "---\nname: live-reviewer\n---\nx")
+    write_agent(repo, "live-agent-review.md", "---\nname: live-agent-review\n---\nx")
     write_toml(repo, '[reviewers.default]\npaths = ["**/*.py"]\n')
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     (row,) = all_rows(store)
-    assert row["reviewer"] == "live-reviewer" and row["outcome"] == "ok"
+    assert row["reviewer"] == "live-agent-review" and row["outcome"] == "ok"
     assert len(all_calls(fake)) == 1
 
 
 def test_both_blocks_for_the_main_reviewer_fail_as_config(
     repo: Path, fake: Path
 ) -> None:
-    write_agent(repo, "live-reviewer.md", "---\nname: live-reviewer\n---\nx")
-    write_toml(repo, "[reviewers.default]\n[reviewers.live-reviewer]\n")
+    write_agent(repo, "live-agent-review.md", "---\nname: live-agent-review\n---\nx")
+    write_toml(repo, "[reviewers.default]\n[reviewers.live-agent-review]\n")
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 1
     (row,) = all_rows(store)
@@ -1847,8 +1869,8 @@ def test_another_hex_in_the_detail_is_masked_but_the_own_ids_are_not(
     other = "fedcba9876543210fedcba9876543210"
     write_agent(
         repo,
-        "live-reviewer-x.md",
-        f"---\nname: live-reviewer-x\nskills: [{other}!]\n---\nx",
+        "live-agent-review-x.md",
+        f"---\nname: live-agent-review-x\nskills: [{other}!]\n---\nx",
     )
     store = standard_window(repo)
     rid = "0123456789abcdef0123456789abcdef"
@@ -1866,7 +1888,9 @@ def test_another_hex_in_the_detail_is_masked_but_the_own_ids_are_not(
         },
     )
     assert review.run(repo, "s1", rid) == 1
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
     assert f"review {rid}:" in log and other not in log
 
 
@@ -1876,7 +1900,9 @@ def test_another_hex_in_the_detail_is_masked_but_the_own_ids_are_not(
 def test_a_later_reviewer_is_told_what_the_earlier_ones_of_its_review_reported(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(repo, "live-reviewer-sec.md", "---\nname: live-reviewer-sec\n---\nx\n")
+    write_agent(
+        repo, "live-agent-review-sec.md", "---\nname: live-agent-review-sec\n---\nx\n"
+    )
     store = standard_window(repo)
     one = {
         "severity": "high", "category": "code", "message": "from default",
@@ -1896,15 +1922,15 @@ def test_a_later_reviewer_is_told_what_the_earlier_ones_of_its_review_reported(
 def test_public_argv_is_the_relay_argv(repo: Path, fake: Path) -> None:
     write_agent(
         repo,
-        "live-reviewer-sec.md",
-        "---\nname: live-reviewer-sec\nmodel: opus\nskills: [a]\n---\nx\n",
+        "live-agent-review-sec.md",
+        "---\nname: live-agent-review-sec\nmodel: opus\nskills: [a]\n---\nx\n",
     )
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     found = {r.name: r for r in reviewers.load(repo)}
-    binary = os.environ["LIVE_REVIEWER_CLAUDE"]
+    binary = os.environ["LIVE_AGENT_REVIEW_CLAUDE"]
     for call, name in zip(
-        all_calls(fake), ["default", "live-reviewer-sec"], strict=True
+        all_calls(fake), ["default", "live-agent-review-sec"], strict=True
     ):
         assert [binary, *call["argv"]] == review.reviewer_argv(binary, found[name])
     other = repo.parent / "elsewhere"
@@ -1925,7 +1951,7 @@ def test_public_call_returns_raw_findings_and_what_the_row_records(
     monkeypatch.setenv("FAKE_FINDINGS", json.dumps(raw))
     # The user's own setting does not bring the snapshot back.
     monkeypatch.setenv("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "0")
-    sec = reviewers.Reviewer(name="live-reviewer-sec", model="opus")
+    sec = reviewers.Reviewer(name="live-agent-review-sec", model="opus")
     got = review.call_reviewer("the request", sec, cwd=repo, timeout=60)
     assert got.reason is None and got.exit_code == 0
     assert (got.model, got.subtype) == ("opus", "success")
@@ -1936,15 +1962,16 @@ def test_public_call_returns_raw_findings_and_what_the_row_records(
     assert "hunter2hunter2" not in finding["message"]  # but masked
     (call,) = all_calls(fake)
     assert call["reviewer"] == "1" and call["no_git_status"] == "1"
-    assert [os.environ["LIVE_REVIEWER_CLAUDE"], *call["argv"]] == review.reviewer_argv(
-        os.environ["LIVE_REVIEWER_CLAUDE"], sec
-    )
+    assert [
+        os.environ["LIVE_AGENT_REVIEW_CLAUDE"],
+        *call["argv"],
+    ] == review.reviewer_argv(os.environ["LIVE_AGENT_REVIEW_CLAUDE"], sec)
     assert request_text(fake) == "the request"
     assert store_untouched(repo)
 
 
 def store_untouched(repo: Path) -> bool:
-    return not (repo / ".live-reviewer").exists()
+    return not (repo / ".live-agent-review").exists()
 
 
 @pytest.mark.parametrize(
@@ -1974,7 +2001,7 @@ def test_public_call_without_claude_or_with_a_bad_model(
     missing = str(repo / "no-such-claude.exe")
     got = review.call_reviewer("r", plain, cwd=repo, binary=missing)
     assert got.reason == "no_claude" and all_calls(fake) == []
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", "x; rm -rf /")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", "x; rm -rf /")
     assert review.call_reviewer("r", plain, cwd=repo).reason == "config"
     assert all_calls(fake) == []
 
@@ -2041,7 +2068,7 @@ def test_a_file_written_and_committed_after_the_window_start_is_in_the_diff(
 
 def test_an_ignored_path_is_in_no_part_of_the_review(repo: Path, fake: Path) -> None:
     (repo / ".gitignore").write_text(
-        ".live-reviewer/\n.worktrees/\ndist/\n", encoding="utf-8"
+        ".live-agent-review/\n.worktrees/\ndist/\n", encoding="utf-8"
     )
     git(repo, "commit", "-q", "-am", "ignore dist")
     store = Store(repo)
@@ -2216,7 +2243,7 @@ def test_the_cap_stops_the_chain(
     started: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     late_change(store, repo)
@@ -2264,7 +2291,9 @@ def test_an_error_in_the_decision_keeps_the_exit_code_and_goes_to_the_log(
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 0
-    log = (repo / ".live-reviewer" / "review-errors.log").read_text(encoding="utf-8")
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text(
+        encoding="utf-8"
+    )
     assert "decision broke" in log and rid in log
     assert store.read_review_lock("s1") is None
 
@@ -2328,8 +2357,10 @@ def test_codex_review(
     reason: str | None,
 ) -> None:
     store = standard_window(repo)
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEWER_HARNESS", "codex")
-    monkeypatch.setenv("LIVE_REVIEWER_CODEX", os.environ["LIVE_REVIEWER_CLAUDE"])
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "codex")
+    monkeypatch.setenv(
+        "LIVE_AGENT_REVIEW_CODEX", os.environ["LIVE_AGENT_REVIEW_CLAUDE"]
+    )
     monkeypatch.setenv("FAKE_MODE", mode)
     monkeypatch.setenv(
         "FAKE_FINDINGS",
@@ -2354,7 +2385,7 @@ def test_codex_review(
     assert call["reviewer"] == "1" and not Path(call["cwd"]).exists()
     assert len(store.findings("s1")) == int(reason is None)
     row = json.loads(
-        next((repo / ".live-reviewer").rglob("reviews.jsonl")).read_text(
+        next((repo / ".live-agent-review").rglob("reviews.jsonl")).read_text(
             encoding="utf8"
         )
     )
@@ -2415,8 +2446,10 @@ def test_codex_is_made_to_give_lines(
     """Codex structured output takes only properties listed as required: the
     schema makes `lines` required and nullable, and the request asks for it."""
     store = standard_window(repo)
-    monkeypatch.setenv("LIVE_REVIEWER_REVIEWER_HARNESS", "codex")
-    monkeypatch.setenv("LIVE_REVIEWER_CODEX", os.environ["LIVE_REVIEWER_CLAUDE"])
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "codex")
+    monkeypatch.setenv(
+        "LIVE_AGENT_REVIEW_CODEX", os.environ["LIVE_AGENT_REVIEW_CLAUDE"]
+    )
     monkeypatch.setenv("FAKE_FINDINGS", json.dumps([placed_finding([1])]))
     review.run(repo, "s1")
     schema = json.loads((fake / "schema.json").read_text(encoding="utf-8"))

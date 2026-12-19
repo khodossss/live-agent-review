@@ -30,14 +30,14 @@ names the first rule that fires (`review_due` is its yes/no form):
   `check` in it and does not start with a lint or format word (`npm run
   test:e2e`, `pnpm -r test`, `pnpm run typecheck` yes; `lint:check`,
   `format:check` no); and the user's own list, `[triggers] test_commands` of
-  `live-reviewer.toml` (`parse_triggers_table`): each entry is words that must
+  `live-agent-review.toml` (`parse_triggers_table`): each entry is words that must
   stand in a row in some segment, exactly and case-sensitively. The list adds to
   the built-in recognition. It is read lazily and only by `load_test_commands`
   (`tomllib` is imported inside it, the hook stays free of it): `due_rule` asks
   for it, through a callable, once, and only when R1 and R2 did not fire, a
   shell call stands after the first change and the built-in recognition took
   none of the shell calls. A missing or broken file gives no list, silently;
-  `live-reviewer reviewers` and the review show the error;
+  `live-agent-review reviewers` and the review show the error;
 - R4 failure streak: the last `FAILURE_STREAK` tool-call events are all
   `tool.failed`: three is the smallest series that is not one retry.
 
@@ -47,10 +47,10 @@ says so (the rule goes into the lock and the `reviews.jsonl` row).
 
 `maybe_start_review` is what the hook calls after storing an event: it decides
 and, if a review is due and nobody holds the window, takes the lock and starts
-`live-reviewer review` as a detached process it never waits for. Per call: a live
+`live-agent-review review` as a detached process it never waits for. Per call: a live
 `review.lock` ends it before the journal is read; a turn that already had
 `max_reviews()` model calls gets no review (a ceiling on cost when the work
-loops; `LIVE_REVIEWER_MAX_REVIEWS`, default 20; only rows with `model_called`
+loops; `LIVE_AGENT_REVIEW_MAX_REVIEWS`, default 20; only rows with `model_called`
 count, one per reviewer call). A turn begins with a prompt: a review belongs to
 the turn of its trigger event, the harness's `prompt_id` (`turn_of`; without
 one, the last prompt in the window or the turn of the review before it); the
@@ -92,7 +92,7 @@ CREATE_NO_WINDOW`, POSIX a new session. No `DETACHED_PROCESS`: with it the venv
 launcher (`.venv\\Scripts\\python.exe`) has no console, `CREATE_NO_WINDOW` does
 not apply, and Windows gives the real interpreter it starts a new visible
 console window, one per review. The
-environment variable `LIVE_REVIEWER_SPAWN_FLAGS` (an integer) replaces the
+environment variable `LIVE_AGENT_REVIEW_SPAWN_FLAGS` (an integer) replaces the
 Windows flags, and on POSIX switches the new session off when it is `0`; it
 exists only so a probe can remove the flags one at a time.
 
@@ -111,8 +111,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from live_reviewer.models import REVIEWER_ENV, Event, EventType
-from live_reviewer.store import START_GRACE_SECONDS, Store, boundary_of
+from live_agent_review.models import REVIEWER_ENV, Event, EventType
+from live_agent_review.store import START_GRACE_SECONDS, Store, boundary_of
 
 CODE_EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit"})
 SHELL_TOOLS = frozenset({"Bash", "PowerShell", "apply_patch"})
@@ -129,10 +129,10 @@ FAILURE_STREAK = 3
 # of a review is not cut: it reads everything after the boundary through
 # `Store.events`.
 TRIGGER_MAX_LINES = 500
-MAX_REVIEWS_ENV = "LIVE_REVIEWER_MAX_REVIEWS"
+MAX_REVIEWS_ENV = "LIVE_AGENT_REVIEW_MAX_REVIEWS"
 # Each review is a model call; twenty per turn bounds the cost of a long one.
 DEFAULT_MAX_REVIEWS = 20
-SPAWN_FLAGS_ENV = "LIVE_REVIEWER_SPAWN_FLAGS"
+SPAWN_FLAGS_ENV = "LIVE_AGENT_REVIEW_SPAWN_FLAGS"
 
 _TEST_COMMAND = re.compile(
     r"(?<![\w.-])(?:pytest|py\.test|jest|vitest|tox|nox)(?![\w-])"
@@ -265,7 +265,7 @@ def _custom_test(command: str, test_commands: Sequence[str]) -> bool:
 
 
 def parse_triggers_table(table: object) -> tuple[str, ...]:
-    """The `test_commands` of the `[triggers]` table of `live-reviewer.toml`.
+    """The `test_commands` of the `[triggers]` table of `live-agent-review.toml`.
     Raises `ValueError` saying what is wrong."""
     if not isinstance(table, dict):
         raise ValueError("must be a table")
@@ -293,11 +293,11 @@ def parse_triggers_table(table: object) -> tuple[str, ...]:
 
 
 def load_test_commands(repo_root: Path) -> tuple[str, ...]:
-    """The user's test commands from `<repo_root>/live-reviewer.toml`; `()` for
+    """The user's test commands from `<repo_root>/live-agent-review.toml`; `()` for
     any problem (no file, unreadable, not UTF-8, bad TOML, bad table): the
-    error is for the review and `live-reviewer reviewers` to show. `tomllib` is
+    error is for the review and `live-agent-review reviewers` to show. `tomllib` is
     imported here so that the hook does not pay for it."""
-    path = repo_root / "live-reviewer.toml"
+    path = repo_root / "live-agent-review.toml"
     try:
         raw = path.read_bytes()
     except OSError:
@@ -461,7 +461,7 @@ def spawn_review(repo_root: Path, session_id: str, review_id: str) -> None:
         sys.executable,
         "-I",
         "-m",
-        "live_reviewer.cli",
+        "live_agent_review.cli",
         "review",
         "--session",
         session_id,

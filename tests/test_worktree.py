@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from live_reviewer import worktree
-from live_reviewer.store import Store
+from live_agent_review import worktree
+from live_agent_review.store import Store
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -28,7 +28,7 @@ def repo(tmp_path: Path) -> Path:
     root.mkdir()
     git(root, "init", "-q")
     (root / ".gitignore").write_text(
-        ".live-reviewer/\nnode_modules/\ndist/\n", encoding="utf-8"
+        ".live-agent-review/\nnode_modules/\ndist/\n", encoding="utf-8"
     )
     (root / "a.py").write_text("x = 1\n", encoding="utf-8")
     git(root, "add", "-A")
@@ -372,7 +372,7 @@ def test_a_huge_status_is_cut_before_the_secret_check(
     raw = "# branch.oid abc\0" + "".join(f"? d{n % 90}/f{n}.py\0" for n in range(50000))
     monkeypatch.setattr(worktree, "_run_git", lambda *a, **k: raw.encode())
     checked: list[str] = []
-    from live_reviewer.capture import is_secret_file as real
+    from live_agent_review.capture import is_secret_file as real
 
     def counting(name: str) -> bool:
         checked.append(name)

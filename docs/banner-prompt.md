@@ -10,5 +10,5 @@ labelled "reviewer", runs alongside in amber and sends small signal pulses up in
 worker's stream while it is still moving. One block in the worker stream is red (a
 mistake) and the block right after the pulse is green (fixed). Calm developer-tool
 aesthetic, two accent colours, generous empty space, no robots, no faces, no logos.
-Leave the left third empty for the title "Live Reviewer".
+Leave the left third empty for the title "Live Agent Review".
 ```

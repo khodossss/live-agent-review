@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 220" role="img" aria-label="Time from defect to finding, median: Live Reviewer 35.5 s, end-of-task review 304.4 s">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 220" role="img" aria-label="Time from defect to finding, median: Live Agent Review 35.5 s, end-of-task review 304.4 s">
   <style>
     text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
     .bg { fill: #ffffff; stroke: #d0d7de; }
@@ -19,7 +19,7 @@
   <text class="m" x="24" y="58" font-size="13">median, seconds · lower is better</text>
   <!-- scale: 440 px = 304.4 s -->
   <line class="ax" x1="200" y1="76" x2="200" y2="160" stroke-width="1"/>
-  <text class="t" x="188" y="100" font-size="14" text-anchor="end">Live Reviewer</text>
+  <text class="t" x="188" y="100" font-size="14" text-anchor="end">Live Agent Review</text>
   <rect x="200" y="84" width="51" height="24" rx="4" fill="#3b82f6"/>
   <text class="t" x="259" y="101" font-size="14" font-weight="700">35.5 s</text>
   <text class="t" x="188" y="142" font-size="14" text-anchor="end">End-of-task review</text>

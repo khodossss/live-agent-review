@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from live_reviewer import hook, triggers
-from live_reviewer.models import Event, EventType
-from live_reviewer.store import STALE_GRACE_SECONDS, START_GRACE_SECONDS, Store
+from live_agent_review import hook, triggers
+from live_agent_review.models import Event, EventType
+from live_agent_review.store import STALE_GRACE_SECONDS, START_GRACE_SECONDS, Store
 
 _counter = iter(range(10**6))
 
@@ -156,11 +156,11 @@ def write_events(store: Store, events: list[Event]) -> None:
 
 
 def test_max_reviews_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("LIVE_REVIEWER_MAX_REVIEWS", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
     assert triggers.max_reviews() == 20
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "3")
     assert triggers.max_reviews() == 3
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "junk")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "junk")
     assert triggers.max_reviews() == 20
 
 
@@ -170,7 +170,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Path, str, str]]:
     monkeypatch.setattr(
         triggers, "spawn_review", lambda root, sid, rid: calls.append((root, sid, rid))
     )
-    monkeypatch.delenv("LIVE_REVIEWER_MAX_REVIEWS", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
     return calls
 
 
@@ -251,7 +251,7 @@ def test_a_new_turn_gets_reviews_after_the_last_turn_used_up_the_cap(
     spawned: list[tuple[Path, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "2")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "2")
     store = Store(tmp_path)
     capped_turn(store, 2)
     second = prompt()
@@ -269,7 +269,7 @@ def test_the_cap_still_holds_within_one_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # No prompt after the last review: the same turn, its reviews count.
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "2")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "2")
     store = Store(tmp_path)
     capped_turn(store, 2)
     events = [edit(), stop()]
@@ -297,7 +297,7 @@ def test_the_harness_prompt_id_names_the_turn_even_past_the_tail(
 ) -> None:
     # The new prompt lies farther back than the tail the decision reads: the
     # turn still comes from the trigger's `prompt_id`, not from the last review.
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     monkeypatch.setattr(triggers, "TRIGGER_MAX_LINES", 3)
     store = Store(tmp_path)
     first = [prompt(), edit(), stop()]
@@ -323,7 +323,7 @@ def test_the_same_prompt_id_stays_under_the_cap(
     spawned: list[tuple[Path, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
     store = Store(tmp_path)
     events = [prompt(), edit(), stop(), edit(), stop()]
     for event in events:
@@ -368,7 +368,7 @@ def test_review_cap_per_session(
     spawned: list[tuple[Path, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "2")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "2")
     store = Store(tmp_path)
     trigger = due_window(store)
     for name in ("r0", "r1"):
@@ -430,7 +430,9 @@ def test_spawn_failure_removes_the_lock_and_is_logged_by_the_hook(
     assert out.getvalue() == ""
     store = Store(tmp_path)
     assert store.read_review_lock("s1") is None
-    log = (tmp_path / ".live-reviewer" / "hook-errors.log").read_text(encoding="utf-8")
+    log = (tmp_path / ".live-agent-review" / "hook-errors.log").read_text(
+        encoding="utf-8"
+    )
     assert "OSError" in log and "cannot spawn" in log
 
 
@@ -463,7 +465,7 @@ def test_two_concurrent_calls_start_exactly_one_review(
 ) -> None:
     store = Store(tmp_path)
     trigger = due_window(store)
-    monkeypatch.delenv("LIVE_REVIEWER_MAX_REVIEWS", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
     started: list[str] = []
     gate = threading.Barrier(8)
     monkeypatch.setattr(
@@ -487,7 +489,7 @@ def test_cap_counts_only_model_calls(
     spawned: list[tuple[Path, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MAX_REVIEWS", "2")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "2")
     store = Store(tmp_path)
     trigger = due_window(store)
     for row in (
@@ -735,7 +737,7 @@ def test_test_commands_are_asked_once_for_several_shell_calls() -> None:
 
 def test_load_test_commands(tmp_path: Path) -> None:
     assert triggers.load_test_commands(tmp_path) == ()
-    toml = tmp_path / "live-reviewer.toml"
+    toml = tmp_path / "live-agent-review.toml"
     toml.write_text('[triggers]\ntest_commands = ["make ci", "just verify"]\n')
     assert triggers.load_test_commands(tmp_path) == ("make ci", "just verify")
     toml.write_text("[triggers\n")
@@ -778,7 +780,7 @@ def test_unknown_key_message_names_the_known_key() -> None:
 def test_maybe_start_review_uses_the_custom_command_of_the_store_root(
     tmp_path: Path, spawned: list[tuple[Path, str, str]]
 ) -> None:
-    (tmp_path / "live-reviewer.toml").write_text(
+    (tmp_path / "live-agent-review.toml").write_text(
         '[triggers]\ntest_commands = ["just verify"]\n', encoding="utf-8"
     )
     store = Store(tmp_path)
@@ -823,7 +825,7 @@ def test_the_spawn_flags_variable_still_replaces_the_windows_flags(
 def test_hook_and_end_of_review_racing_start_exactly_one_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("LIVE_REVIEWER_MAX_REVIEWS", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
     started: list[str] = []
     monkeypatch.setattr(
         triggers, "spawn_review", lambda root, sid, rid: started.append(rid)
@@ -895,7 +897,7 @@ def test_a_started_lock_is_abandoned_after_the_start_grace_if_nobody_takes_it(
 ) -> None:
     # A review process that dies before it takes its lock over must not hold
     # the window for the whole review timeout.
-    monkeypatch.delenv("LIVE_REVIEWER_REVIEW_TIMEOUT", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", raising=False)
     store = Store(tmp_path)
     triggers.maybe_start_review(store, "s1", due_window(store))
     lock = store.read_review_lock("s1")

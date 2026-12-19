@@ -1,7 +1,7 @@
 """One review run: build the request, ask the reviewer, store its findings.
 
 `run(repo_root, session_id, review_id)` is the detached process the hook starts
-(`live-reviewer review --session S --review-id R`); `review_id=None` is a manual
+(`live-agent-review review --session S --review-id R`); `review_id=None` is a manual
 run from the CLI, which takes the lock itself (`source="cli"`) and reviews up to
 the last event of the journal.
 
@@ -52,7 +52,7 @@ each call: a later reviewer of one review is told what the earlier ones stored
 and does not repeat it (a single reviewer's request is the same as before). It
 goes to the reviewer's stdin. In normal mode it is not stored anywhere: only what a
 measurement needs to restore the picture is (see the `reviews.jsonl` row
-below). Debug mode (the store's `debug` mark, `live-reviewer install --debug`;
+below). Debug mode (the store's `debug` mark, `live-agent-review install --debug`;
 read here only, never by the hook) keeps each request before its model is
 started: `sessions/<session_id>/requests/<review_id>.<reviewer>.txt`, the text
 sent, passed through `redact.redact`, in the store that git excludes from
@@ -88,7 +88,7 @@ Cost guards: no claude call if the window is empty, or the diff is empty and the
 rule is not R4 (outcome `skipped`, reason `empty`; an R4 review is about the
 process, so it goes with the events and a "no diff" note), at most
 `MAX_DIFF_CHARS` of diff and `MAX_EVENTS_CHARS` of events, the timeout
-(`LIVE_REVIEWER_REVIEW_TIMEOUT`, default 300 s) is a deadline of the whole process,
+(`LIVE_AGENT_REVIEW_REVIEW_TIMEOUT`, default 300 s) is a deadline of the whole process,
 `locked_ts + timeout`: each git call gets the smaller of `GIT_TIMEOUT_SECONDS`
 and what is left, a claude call the smaller of the timeout and what is left
 (the process tree is killed when it runs out), and nothing starts with nothing
@@ -172,9 +172,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from live_reviewer import redact, reviewers, triggers
-from live_reviewer.capture import is_secret_file
-from live_reviewer.models import (
+from live_agent_review import redact, reviewers, triggers
+from live_agent_review.capture import is_secret_file
+from live_agent_review.models import (
     REVIEWER_ENV,
     Category,
     Event,
@@ -185,8 +185,8 @@ from live_reviewer.models import (
     file_fingerprint,
     file_snapshot,
 )
-from live_reviewer.reviewers import Reviewer
-from live_reviewer.store import (
+from live_agent_review.reviewers import Reviewer
+from live_agent_review.store import (
     STORE_DIR,
     Store,
     append_bytes,
@@ -226,7 +226,7 @@ GENERATED_FILES = frozenset(
         "mix.lock",
     }
 )
-CLAUDE_ENV = "LIVE_REVIEWER_CLAUDE"
+CLAUDE_ENV = "LIVE_AGENT_REVIEW_CLAUDE"
 # Set to 1 in the reviewer's environment, over the user's own value: Claude Code
 # then leaves out of the session's context the git status snapshot it takes at
 # start (and its commit and PR instructions). That snapshot is the working copy
@@ -700,17 +700,17 @@ def reviewer_argv(
 
 
 def _harness() -> str:
-    name = os.environ.get("LIVE_REVIEWER_REVIEWER_HARNESS", "claude")
+    name = os.environ.get("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "claude")
     if name not in ("claude", "codex"):
         raise reviewers.ConfigError(
-            "LIVE_REVIEWER_REVIEWER_HARNESS must be claude or codex"
+            "LIVE_AGENT_REVIEW_REVIEWER_HARNESS must be claude or codex"
         )
     return name
 
 
 def _binary() -> str | None:
     name = _harness()
-    key = "LIVE_REVIEWER_CODEX" if name == "codex" else CLAUDE_ENV
+    key = "LIVE_AGENT_REVIEW_CODEX" if name == "codex" else CLAUDE_ENV
     return os.environ.get(key) or shutil.which(name)
 
 
@@ -851,7 +851,7 @@ def call_reviewer(
     loaded as the relay does, `reviewers.load(repo_root)` (the built-in
     `default` when there are no agent files), and picked with `reviewers.select`
     or by name; the request is built with `build_request` from `goal_text`,
-    `events_text` and the diff. `binary` defaults to `LIVE_REVIEWER_CLAUDE`, then
+    `events_text` and the diff. `binary` defaults to `LIVE_AGENT_REVIEW_CLAUDE`, then
     `claude` on PATH."""
     info: dict[str, Any] = {}
     model: str | None = None

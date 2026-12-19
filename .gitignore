@@ -4,7 +4,7 @@
 !.env.example
 
 # Runtime data of the tool when it runs on this repo: event log, findings
-.live-reviewer/
+.live-agent-review/
 
 # Python
 __pycache__/

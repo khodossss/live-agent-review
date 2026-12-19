@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from live_reviewer import reviewers
-from live_reviewer.models import Severity
-from live_reviewer.reviewers import ConfigError
+from live_agent_review import reviewers
+from live_agent_review.models import Severity
+from live_agent_review.reviewers import ConfigError
 
-X = "live-reviewer-x"
+X = "live-agent-review-x"
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def names(found: list[reviewers.Reviewer]) -> list[str]:
 
 
 def one(repo: Path, home: Path, text: str) -> reviewers.Reviewer:
-    """The only reviewer found in a file `live-reviewer-x.md` with this text."""
+    """The only reviewer found in a file `live-agent-review-x.md` with this text."""
     agent(repo, f"{X}.md", text)
     (got,) = [r for r in reviewers.find(repo, home) if r.name != "default"]
     return got
@@ -54,45 +54,51 @@ def test_no_files_one_built_in_default(repo: Path, home: Path) -> None:
     assert only.skills == () and only.model is None
 
 
-def test_live_reviewer_replaces_the_built_in_one(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer.md", "---\nname: live-reviewer\n---\nLook.\n")
+def test_live_agent_review_replaces_the_built_in_one(repo: Path, home: Path) -> None:
+    agent(repo, "live-agent-review.md", "---\nname: live-agent-review\n---\nLook.\n")
     (only,) = reviewers.find(repo, home)
-    assert only.name == "live-reviewer" and only.instructions == "Look."
+    assert only.name == "live-agent-review" and only.instructions == "Look."
     assert only.source == "project"
 
 
 def test_the_replacement_comes_first_then_the_others_by_name(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-b.md", "B")
-    agent(repo, "live-reviewer-a.md", "A")
-    agent(repo, "live-reviewer.md", "main")
+    agent(repo, "live-agent-review-b.md", "B")
+    agent(repo, "live-agent-review-a.md", "A")
+    agent(repo, "live-agent-review.md", "main")
     assert names(reviewers.find(repo, home)) == [
-        "live-reviewer",
-        "live-reviewer-a",
-        "live-reviewer-b",
+        "live-agent-review",
+        "live-agent-review-a",
+        "live-agent-review-b",
     ]
 
 
 def test_a_suffixed_file_adds_to_the_built_in_one(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer-sql.md", "---\nname: live-reviewer-sql\n---\nSQL.\n")
+    agent(
+        repo,
+        "live-agent-review-sql.md",
+        "---\nname: live-agent-review-sql\n---\nSQL.\n",
+    )
     found = reviewers.find(repo, home)
-    assert names(found) == ["default", "live-reviewer-sql"]
+    assert names(found) == ["default", "live-agent-review-sql"]
     assert found[0].path is None and found[1].path is not None
 
 
 def test_a_file_whose_header_name_is_a_reviewer_name_counts_whatever_its_file_name(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-file.md", "---\nname: live-reviewer-real\n---\nx")
-    assert names(reviewers.find(repo, home)) == ["default", "live-reviewer-real"]
+    agent(
+        repo, "live-agent-review-file.md", "---\nname: live-agent-review-real\n---\nx"
+    )
+    assert names(reviewers.find(repo, home)) == ["default", "live-agent-review-real"]
 
 
 def test_other_agent_files_are_not_reviewers_and_not_a_warning(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "helper.md", "---\nname: live-reviewer-helper\n---\nx")
-    agent(repo, "live-reviewer-x.txt", "x")
+    agent(repo, "helper.md", "---\nname: live-agent-review-helper\n---\nx")
+    agent(repo, "live-agent-review-x.txt", "x")
     found, warns = reviewers.scan(repo, home)
     assert names(found) == ["default"] and warns == []
 
@@ -100,113 +106,115 @@ def test_other_agent_files_are_not_reviewers_and_not_a_warning(
 def test_user_directory_is_searched_and_project_shadows_it(
     repo: Path, home: Path
 ) -> None:
-    agent(home, "live-reviewer-u.md", "from user")
-    agent(home, "live-reviewer-both.md", "user text")
-    agent(repo, "live-reviewer-both.md", "project text")
+    agent(home, "live-agent-review-u.md", "from user")
+    agent(home, "live-agent-review-both.md", "user text")
+    agent(repo, "live-agent-review-both.md", "project text")
     found = {r.name: r for r in reviewers.find(repo, home)}
     assert sorted(found) == [
         "default",
-        "live-reviewer-both",
-        "live-reviewer-u",
+        "live-agent-review-both",
+        "live-agent-review-u",
     ]
-    u = found["live-reviewer-u"]
+    u = found["live-agent-review-u"]
     assert u.source == "user" and u.instructions == "from user"
-    both = found["live-reviewer-both"]
+    both = found["live-agent-review-both"]
     assert both.source == "project" and both.instructions == "project text"
 
 
 def test_without_a_name_field_the_name_is_the_file_name_without_md(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-file.md", "---\nmodel: haiku\n---\nx")
-    assert names(reviewers.find(repo, home)) == ["default", "live-reviewer-file"]
+    agent(repo, "live-agent-review-file.md", "---\nmodel: haiku\n---\nx")
+    assert names(reviewers.find(repo, home)) == ["default", "live-agent-review-file"]
 
 
 def test_the_name_may_be_quoted(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer-q.md", "---\nname: 'live-reviewer-quoted'\n---\nx")
-    assert names(reviewers.find(repo, home)) == ["default", "live-reviewer-quoted"]
+    agent(
+        repo, "live-agent-review-q.md", "---\nname: 'live-agent-review-quoted'\n---\nx"
+    )
+    assert names(reviewers.find(repo, home)) == ["default", "live-agent-review-quoted"]
 
 
 def test_two_files_with_one_name_in_one_directory_are_an_error(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-a.md", "---\nname: live-reviewer-same\n---\nx")
-    agent(repo, "live-reviewer-b.md", "---\nname: live-reviewer-same\n---\nx")
-    with pytest.raises(ConfigError, match="live-reviewer-same"):
+    agent(repo, "live-agent-review-a.md", "---\nname: live-agent-review-same\n---\nx")
+    agent(repo, "live-agent-review-b.md", "---\nname: live-agent-review-same\n---\nx")
+    with pytest.raises(ConfigError, match="live-agent-review-same"):
         reviewers.find(repo, home)
 
 
 def test_one_name_in_two_directories_is_not_a_duplicate(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer-a.md", "---\nname: live-reviewer-same\n---\nx")
-    agent(home, "live-reviewer-b.md", "---\nname: live-reviewer-same\n---\nx")
-    assert names(reviewers.find(repo, home)) == ["default", "live-reviewer-same"]
+    agent(repo, "live-agent-review-a.md", "---\nname: live-agent-review-same\n---\nx")
+    agent(home, "live-agent-review-b.md", "---\nname: live-agent-review-same\n---\nx")
+    assert names(reviewers.find(repo, home)) == ["default", "live-agent-review-same"]
 
 
 @pytest.mark.parametrize(
     "bad",
     [
-        "live-reviewer-a/b",
-        "live-reviewer-..",
-        "live-reviewer-a b",
-        "live-reviewer-" + "x" * 60,
-        "live-reviewer-a\\b",
-        "live-reviewer-a.",
+        "live-agent-review-a/b",
+        "live-agent-review-..",
+        "live-agent-review-a b",
+        "live-agent-review-" + "x" * 60,
+        "live-agent-review-a\\b",
+        "live-agent-review-a.",
     ],
 )
 def test_a_reviewer_name_unfit_for_a_file_name_is_an_error(
     repo: Path, home: Path, bad: str
 ) -> None:
-    agent(repo, "live-reviewer-bad.md", f'---\nname: "{bad}"\n---\nx')
-    with pytest.raises(ConfigError, match=r"live-reviewer-bad\.md"):
+    agent(repo, "live-agent-review-bad.md", f'---\nname: "{bad}"\n---\nx')
+    with pytest.raises(ConfigError, match=r"live-agent-review-bad\.md"):
         reviewers.find(repo, home)
 
 
 @pytest.mark.parametrize(
-    "name", ["other", "a/b", "..", "a b", "live-reviewerx", "live-reviewer-"]
+    "name", ["other", "a/b", "..", "a b", "live-agent-reviewx", "live-agent-review-"]
 )
 def test_a_name_outside_the_pattern_is_a_warning_not_a_reviewer_nor_an_error(
     repo: Path, home: Path, name: str
 ) -> None:
-    path = agent(repo, "live-reviewer-odd.md", f'---\nname: "{name}"\n---\nx')
+    path = agent(repo, "live-agent-review-odd.md", f'---\nname: "{name}"\n---\nx')
     found, warns = reviewers.scan(repo, home)
     assert names(found) == ["default"]
     assert warns == [
         f"{path}: looks like a reviewer file, but its name is '{name}' "
-        "(must be live-reviewer or live-reviewer-<name>); not used"
+        "(must be live-agent-review or live-agent-review-<name>); not used"
     ]
 
 
 def test_a_file_name_outside_the_pattern_without_a_name_field_is_a_warning(
     repo: Path, home: Path
 ) -> None:
-    path = agent(repo, "live-reviewerx.md", "just text")
+    path = agent(repo, "live-agent-reviewx.md", "just text")
     found, warns = reviewers.scan(repo, home)
     assert names(found) == ["default"]
     assert len(warns) == 1 and str(path) in warns[0]
-    assert "'live-reviewerx'" in warns[0]
+    assert "'live-agent-reviewx'" in warns[0]
 
 
 def test_an_unfit_file_shadowing_nothing_does_not_break_the_good_ones(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-odd.md", "---\nname: odd\n---\nx")
-    agent(repo, "live-reviewer-ok.md", "ok")
-    agent(home, "live-reviewer-odd2.md", "---\nname: odd\n---\nx")
+    agent(repo, "live-agent-review-odd.md", "---\nname: odd\n---\nx")
+    agent(repo, "live-agent-review-ok.md", "ok")
+    agent(home, "live-agent-review-odd2.md", "---\nname: odd\n---\nx")
     found, warns = reviewers.scan(repo, home)
-    assert names(found) == ["default", "live-reviewer-ok"] and len(warns) == 2
+    assert names(found) == ["default", "live-agent-review-ok"] and len(warns) == 2
 
 
 def test_an_unreadable_file_is_an_error(repo: Path, home: Path) -> None:
-    path = agent(repo, "live-reviewer-bin.md", "")
-    path.write_bytes(b"---\nname: live-reviewer-bin\n---\n\xff\xfe\xfa")
-    with pytest.raises(ConfigError, match=r"live-reviewer-bin\.md"):
+    path = agent(repo, "live-agent-review-bin.md", "")
+    path.write_bytes(b"---\nname: live-agent-review-bin\n---\n\xff\xfe\xfa")
+    with pytest.raises(ConfigError, match=r"live-agent-review-bin\.md"):
         reviewers.find(repo, home)
 
 
 def test_a_directory_with_a_reviewer_file_name_is_not_a_file(
     repo: Path, home: Path
 ) -> None:
-    (repo / ".claude" / "agents" / "live-reviewer-dir.md").mkdir(parents=True)
+    (repo / ".claude" / "agents" / "live-agent-review-dir.md").mkdir(parents=True)
     assert names(reviewers.find(repo, home)) == ["default"]
 
 
@@ -246,7 +254,7 @@ def test_skills_in_square_brackets(repo: Path, home: Path) -> None:
 
 def test_a_bad_skill_name_is_an_error(repo: Path, home: Path) -> None:
     agent(repo, f"{X}.md", f"---\nname: {X}\nskills: [a, 'b c']\n---\nt")
-    with pytest.raises(ConfigError, match=r"live-reviewer-x\.md"):
+    with pytest.raises(ConfigError, match=r"live-agent-review-x\.md"):
         reviewers.find(repo, home)
 
 
@@ -324,7 +332,7 @@ def test_a_body_over_the_limit_is_an_error(repo: Path, home: Path) -> None:
     ok = "a" * reviewers.MAX_INSTRUCTIONS_CHARS
     assert one(repo, home, f"---\nname: {X}\n---\n" + ok).instructions == ok
     agent(repo, f"{X}.md", f"---\nname: {X}\n---\n" + ok + "a")
-    with pytest.raises(ConfigError, match=r"live-reviewer-x\.md"):
+    with pytest.raises(ConfigError, match=r"live-agent-review-x\.md"):
         reviewers.find(repo, home)
 
 
@@ -332,7 +340,7 @@ def test_a_body_over_the_limit_is_an_error(repo: Path, home: Path) -> None:
 
 
 def write_toml(repo: Path, text: str) -> None:
-    (repo / "live-reviewer.toml").write_text(text, encoding="utf-8")
+    (repo / "live-agent-review.toml").write_text(text, encoding="utf-8")
 
 
 def test_without_a_file_every_reviewer_is_on_for_everything(
@@ -348,10 +356,10 @@ def test_without_a_file_every_reviewer_is_on_for_everything(
 
 
 def test_every_key_of_a_block_is_read(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer-sql.md", "t")
+    agent(repo, "live-agent-review-sql.md", "t")
     write_toml(
         repo,
-        '[reviewers.live-reviewer-sql]\nenabled = false\nrules = ["R2", "R4"]\n'
+        '[reviewers.live-agent-review-sql]\nenabled = false\nrules = ["R2", "R4"]\n'
         'paths = ["**/*.sql", "db/**"]\nmin_severity = "high"\n',
     )
     default, sql = reviewers.load(repo, home)
@@ -359,7 +367,7 @@ def test_every_key_of_a_block_is_read(repo: Path, home: Path) -> None:
     assert sql.enabled is False and sql.rules == ("R2", "R4")
     assert sql.paths == ("**/*.sql", "db/**")
     assert sql.min_severity is Severity.HIGH
-    assert sql.schedule_source == "live-reviewer.toml"
+    assert sql.schedule_source == "live-agent-review.toml"
 
 
 def test_a_block_for_the_built_in_reviewer_is_named_default(
@@ -371,8 +379,8 @@ def test_a_block_for_the_built_in_reviewer_is_named_default(
 
 
 def test_a_block_for_a_replacement_uses_its_name(repo: Path, home: Path) -> None:
-    agent(repo, "live-reviewer.md", "t")
-    write_toml(repo, '[reviewers.live-reviewer]\nmin_severity = "warning"\n')
+    agent(repo, "live-agent-review.md", "t")
+    write_toml(repo, '[reviewers.live-agent-review]\nmin_severity = "warning"\n')
     (only,) = reviewers.load(repo, home)
     assert only.min_severity is Severity.WARNING
 
@@ -380,19 +388,19 @@ def test_a_block_for_a_replacement_uses_its_name(repo: Path, home: Path) -> None
 def test_the_default_block_applies_to_the_replacement_when_there_is_one(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer.md", "t")
+    agent(repo, "live-agent-review.md", "t")
     write_toml(repo, '[reviewers.default]\nenabled = false\npaths = ["**/*.sql"]\n')
     (only,) = reviewers.load(repo, home)
-    assert only.name == "live-reviewer"
+    assert only.name == "live-agent-review"
     assert only.enabled is False and only.paths == ("**/*.sql",)
-    assert only.schedule_source == "live-reviewer.toml"
+    assert only.schedule_source == "live-agent-review.toml"
     assert only.schedule_block == "default"
 
 
 def test_the_default_block_stays_with_the_built_in_reviewer_otherwise(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-a.md", "t")
+    agent(repo, "live-agent-review-a.md", "t")
     write_toml(repo, "[reviewers.default]\nenabled = false\n")
     default, other = reviewers.load(repo, home)
     assert default.name == "default" and default.enabled is False
@@ -402,14 +410,14 @@ def test_the_default_block_stays_with_the_built_in_reviewer_otherwise(
 def test_both_blocks_for_the_main_reviewer_are_an_error_naming_both(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer.md", "t")
+    agent(repo, "live-agent-review.md", "t")
     write_toml(
-        repo, "[reviewers.default]\nenabled = false\n[reviewers.live-reviewer]\n"
+        repo, "[reviewers.default]\nenabled = false\n[reviewers.live-agent-review]\n"
     )
     with pytest.raises(ConfigError) as got:
         reviewers.load(repo, home)
     text = str(got.value)
-    assert "[reviewers.default]" in text and "[reviewers.live-reviewer]" in text
+    assert "[reviewers.default]" in text and "[reviewers.live-agent-review]" in text
 
 
 @pytest.mark.parametrize(
@@ -443,7 +451,7 @@ def test_a_wrong_schedule_is_an_error_naming_the_file(
     repo: Path, home: Path, text: str
 ) -> None:
     write_toml(repo, text)
-    with pytest.raises(ConfigError, match=r"live-reviewer\.toml"):
+    with pytest.raises(ConfigError, match=r"live-agent-review\.toml"):
         reviewers.load(repo, home)
 
 
@@ -467,8 +475,8 @@ def test_an_error_in_an_agent_file_surfaces_through_load(
 
 
 def test_a_toml_that_is_not_utf8_is_an_error(repo: Path, home: Path) -> None:
-    (repo / "live-reviewer.toml").write_bytes(b"[reviewers.default]\n# \xff\xfe\n")
-    with pytest.raises(ConfigError, match=r"live-reviewer\.toml"):
+    (repo / "live-agent-review.toml").write_bytes(b"[reviewers.default]\n# \xff\xfe\n")
+    with pytest.raises(ConfigError, match=r"live-agent-review\.toml"):
         reviewers.load(repo, home)
 
 
@@ -533,14 +541,14 @@ def test_matching_is_case_sensitive() -> None:
 def test_the_model_comes_from_env_then_file_then_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("LIVE_REVIEWER_MODEL", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
     assert reviewers.effective_model(make()) == reviewers.DEFAULT_MODEL == "sonnet"
     assert reviewers.model_source(make()) == "built-in default"
     assert reviewers.effective_model(make(model="opus")) == "opus"
     assert reviewers.model_source(make(model="opus")) == "agent file"
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", "haiku")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", "haiku")
     assert reviewers.effective_model(make(model="opus")) == "haiku"
-    assert reviewers.model_source(make(model="opus")) == "env LIVE_REVIEWER_MODEL"
+    assert reviewers.model_source(make(model="opus")) == "env LIVE_AGENT_REVIEW_MODEL"
 
 
 # -- fixes after the cold review ---------------------------------------------
@@ -562,7 +570,7 @@ def test_a_model_that_is_not_a_plain_name_is_an_error_naming_the_file(
     repo: Path, home: Path, model: str
 ) -> None:
     agent(repo, f"{X}.md", f"---\nname: {X}\nmodel: {model}\n---\nt")
-    with pytest.raises(ConfigError, match=r"live-reviewer-x\.md"):
+    with pytest.raises(ConfigError, match=r"live-agent-review-x\.md"):
         reviewers.find(repo, home)
 
 
@@ -570,7 +578,7 @@ def test_a_model_that_is_not_a_plain_name_is_an_error_naming_the_file(
 def test_the_model_env_is_checked_too_good(
     monkeypatch: pytest.MonkeyPatch, model: str
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", model)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", model)
     reviewers.check_model_env()
 
 
@@ -578,13 +586,13 @@ def test_the_model_env_is_checked_too_good(
 def test_the_model_env_is_checked_too_bad(
     monkeypatch: pytest.MonkeyPatch, model: str
 ) -> None:
-    monkeypatch.setenv("LIVE_REVIEWER_MODEL", model)
-    with pytest.raises(ConfigError, match="LIVE_REVIEWER_MODEL"):
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", model)
+    with pytest.raises(ConfigError, match="LIVE_AGENT_REVIEW_MODEL"):
         reviewers.check_model_env()
 
 
 def test_no_model_env_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("LIVE_REVIEWER_MODEL", raising=False)
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
     reviewers.check_model_env()
 
 
@@ -594,7 +602,7 @@ def test_a_foreign_name_hides_every_other_problem_of_the_file(
     long = "x" * (reviewers.MAX_INSTRUCTIONS_CHARS + 1)
     path = agent(
         repo,
-        "live-reviewer-notes.md",
+        "live-agent-review-notes.md",
         f"---\nname: notes-helper\nskills: my skill\nmodel: a b\n---\n{long}",
     )
     found, warns = reviewers.scan(repo, home)
@@ -611,7 +619,7 @@ def test_a_quote_in_the_middle_of_a_value_is_not_stripped(
     repo: Path, home: Path
 ) -> None:
     agent(repo, f"{X}.md", f'---\nname: {X}\nmodel: "opus" x\n---\nt')
-    with pytest.raises(ConfigError, match=r"live-reviewer-x\.md"):
+    with pytest.raises(ConfigError, match=r"live-agent-review-x\.md"):
         reviewers.find(repo, home)
 
 
@@ -629,13 +637,13 @@ def test_skills_in_square_brackets_over_several_lines(repo: Path, home: Path) ->
 def test_a_block_for_another_missing_name_lists_the_found_names(
     repo: Path, home: Path
 ) -> None:
-    agent(repo, "live-reviewer-a.md", "t")
+    agent(repo, "live-agent-review-a.md", "t")
     write_toml(repo, "[reviewers.ghost]\nenabled = false\n")
-    with pytest.raises(ConfigError, match=r"found: default, live-reviewer-a"):
+    with pytest.raises(ConfigError, match=r"found: default, live-agent-review-a"):
         reviewers.load(repo, home)
-    agent(repo, "live-reviewer.md", "t")
+    agent(repo, "live-agent-review.md", "t")
     write_toml(repo, "[reviewers.ghost]\nenabled = false\n")
-    with pytest.raises(ConfigError, match=r"found: live-reviewer, "):
+    with pytest.raises(ConfigError, match=r"found: live-agent-review, "):
         reviewers.load(repo, home)
 
 
@@ -657,7 +665,7 @@ def test_a_wrong_triggers_table_is_an_error_naming_it(
     repo: Path, home: Path, body: str
 ) -> None:
     write_toml(repo, f"[triggers]\n{body}\n")
-    with pytest.raises(ConfigError, match=r"live-reviewer\.toml: \[triggers\]"):
+    with pytest.raises(ConfigError, match=r"live-agent-review\.toml: \[triggers\]"):
         reviewers.load(repo, home)
 
 
