@@ -109,6 +109,8 @@ Live Reviewer complements linters and pull request review; it does not replace t
 
 ## Configure the reviewer
 
+The full walkthrough, from install to several reviewers, is in the [guide](docs/guide.md).
+
 Without any configuration a built-in reviewer runs on every trigger. `live-reviewer reviewers` shows what is in effect; `live-reviewer reviewers --init` puts a sample reviewer file into the project.
 
 | Where | What it sets |
