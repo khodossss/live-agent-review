@@ -73,6 +73,16 @@ skills: [my-review-skill]
 - A skill that needs a shell will not load, for the same reason.
 - Since it is an agent file, you can ask your coding agent to write or change it.
 
+### A ready reviewer
+
+[live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent) is a reviewer profile written for this relay: what to look for in the middle of a turn, what to leave out, and how to point a finding at its lines. To use it instead of the built-in reviewer, from the project root:
+
+```sh
+mkdir -p .claude/agents
+curl -fsSL -o .claude/agents/live-reviewer.md https://raw.githubusercontent.com/khodossss/live-reviewer-agent/master/src/live_reviewer_agent/live-reviewer.md
+live-reviewer reviewers
+```
+
 ### Several reviewers
 
 A file named `live-reviewer-<name>.md` adds one more reviewer next to the main one, for example `live-reviewer-sql.md` or `live-reviewer-security.md`. Files in the project win over files in `~/.claude/agents/`.

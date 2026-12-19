@@ -110,6 +110,8 @@ Live Reviewer complements linters and pull request review; it does not replace t
 
 The full walkthrough, from install to several reviewers, is in the [guide](docs/guide.md).
 
+A ready reviewer profile written for this relay lives in its own repository: [live-reviewer-agent](https://github.com/khodossss/live-reviewer-agent).
+
 Without any configuration a built-in reviewer runs on every trigger. `live-reviewer reviewers` shows what is in effect; `live-reviewer reviewers --init` puts a sample reviewer file into the project.
 
 | Where | What it sets |
