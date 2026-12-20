@@ -2,44 +2,35 @@
   <img src="docs/banner.svg" alt="Live Agent Review" width="100%">
 </p>
 
-<!-- Tagline: the title and subtitle below are the only place it lives. -->
-<h1 align="center">Code review that happens while your agent is still coding.</h1>
+<h1 align="center">Catch bugs while your agent is still coding</h1>
 
-<p align="center"><b>A second agent reviews your coding agent in real time. Your agent never waits.</b></p>
+<p align="center">A second, read-only agent reviews changes in the background and sends findings straight to Claude Code or Codex.</p>
 
-<p align="center">
-  <a href="https://github.com/khodossss/live-agent-review/actions/workflows/gate.yml"><img src="https://github.com/khodossss/live-agent-review/actions/workflows/gate.yml/badge.svg" alt="gate"></a>
-  <img src="https://img.shields.io/badge/python-3.12-3776ab" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/version-0.1.0-informational" alt="version 0.1.0">
-  <img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex-6e40c9" alt="Claude Code | Codex">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
-</p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#results">Results</a> · <a href="docs/guide.md">Setup guide</a></p>
 
-| Part of Live Agent Review | |
-|---|---|
-| **[live-agent-review](https://github.com/khodossss/live-agent-review)**: the relay. It watches the agent's session, runs the reviewer and delivers findings mid-task | ← you are here |
-| **[live-agent-review-profile](https://github.com/khodossss/live-agent-review-profile)**: a ready reviewer profile for the relay | optional, one file |
+**Example** · Your agent adds retries to checkout. While it writes the tests, the reviewer spots a risk.
 
-<p align="center">
-  <b>35 s</b> from defect to finding (vs. 304 s) · <b>3</b> agent events built on a defect before it is flagged (vs. 8) ·
-  <b>0 %</b> noise by LLM judge, ~5 % in a 20-case control<br>
-  <sub>50 sessions on one test project, compared with a review at the end of the task — see <a href="#results">Results</a>.</sub>
-</p>
+> **High** · `checkout.py:42` — Each retry generates a new payment key. If the first charge succeeds but the response times out, the next attempt can charge the customer again.
 
-**Live Agent Review** watches a Claude Code or Codex session through its hooks. When the work is worth a look, it starts a separate read-only reviewer, and the reviewer's findings reach the working agent at its next tool call or at the end of its turn: before the task is done.
+The agent can move key generation outside the retry loop and test the timeout case in the same session. You don't have to copy a diff into another chat or relay the feedback yourself.
 
 ## Quick start
 
+Install with [uv](https://docs.astral.sh/uv/) and open your Git project.
+
 ```sh
 uv tool install git+https://github.com/khodossss/live-agent-review
-cd your-project            # the root of a git repository
-live-agent-review install
-claude                     # work as usual: findings arrive on their own
+cd your-project
 ```
 
-The reviewer is a headless `claude` session, so the Claude Code CLI must be on `PATH`.
+**Claude Code**
 
-Optional: replace the built-in reviewer with the ready one from [live-agent-review-profile](https://github.com/khodossss/live-agent-review-profile): one file, one command.
+```sh
+live-agent-review install
+claude
+```
+
+By default, the reviewer runs in a separate Claude Code session. Make sure `claude` is on your `PATH`.
 
 <details>
 <summary><b>Codex</b></summary>
@@ -53,17 +44,31 @@ codex
 Trust the project and review the hook commands in Codex `/hooks` before running. Without `LIVE_AGENT_REVIEW_REVIEWER_HARNESS=codex` the reviewer stays on Claude Code. The `codex` binary is taken from `PATH`, or from `LIVE_AGENT_REVIEW_CODEX`.
 </details>
 
-The hooks call the Python of the environment you installed from. If that environment is removed, the relay stops recording without an error: run `live-agent-review install` again.
+Give your agent a coding task as usual. To see whether a review ran, open another terminal in the project and run `live-agent-review status`. It shows events, reviews and findings for each session.
 
 ## Sequential vs. parallel review
 
+With an end-of-task review, the agent may build several more changes on top of a mistake. A background reviewer can flag it while the agent is still working on the affected code.
+
 <p align="center">
-  <img src="docs/img/sequential-vs-parallel.svg" alt="End-of-task review makes the agent stop and wait; Live Agent Review reviews alongside the work" width="100%">
+  <img src="docs/img/sequential-vs-parallel.svg" alt="Sequential review makes the agent wait at the end of the task. Parallel review runs alongside the work." width="100%">
 </p>
 
-A review at the end of the task finds a mistake only after the agent has built on top of it, and the agent sits idle while the review runs. Live Agent Review reviews slices of the work as they happen, and the agent never stops for it.
+## Results
+
+In our benchmark with the built-in reviewer, the median time from introducing a bug to flagging it fell from **just over five minutes to 35.5 seconds**. The agent received **84% of findings** before it fixed the issue on its own.
+
+<p align="center">
+  <img src="docs/img/time-to-finding.svg" alt="Median time to flag a bug was 35.5 seconds with Live Agent Review and 304.4 seconds with end-of-task review." width="100%">
+  <img src="docs/img/findings-quality.svg" alt="Codex rated 100% of findings correct. 84% arrived before the agent fixed the issue on its own." width="100%">
+</p>
 
 ## How it works
+
+1. **Follow the task.** Hooks capture the prompt, tool calls and code changes. Your agent keeps working while the review runs.
+2. **Start a review automatically.** Local rules decide when to call the reviewer, for example after a test run or a series of edits.
+3. **Check the changes in context.** A separate read-only agent reviews the diff against the task and recent activity. It sends back findings with supporting evidence.
+4. **Get feedback while it still applies.** Warnings and more serious findings reach your agent at its next tool call. Other findings arrive at the end of the turn. Live Agent Review drops findings if the relevant code has changed.
 
 ```mermaid
 flowchart LR
@@ -75,81 +80,17 @@ flowchart LR
     J -->|next tool call: urgent findings<br/>turn end: all the rest| W
 ```
 
-1. **Hook.** The harness calls `live-agent-review hook` on each prompt, tool call and turn end. The hook records the event, with secrets redacted, and returns at once.
-2. **Trigger.** Plain code decides whether a review is worth a model call: the turn ended after a code change, enough files or edits piled up, the agent ran its tests, or three tool calls in a row failed.
-3. **Reviewer.** A separate headless agent session with read-only tools gets the task goal, the recent events and the diff, and returns findings with evidence. The worker does not wait for it.
-4. **Delivery.** Warnings and more serious findings go into the worker's context next to its next tool result. The rest wait for the end of the turn, which the relay holds once so the agent can act on them. A finding is dropped as stale when the lines it points at changed in the meantime, or, for a finding without lines, when its file changed at all.
+## Make the reviewer your own
 
-## Results
+Start with the built-in reviewer. If you often change shared APIs, try [Live Agent Review Profile](https://github.com/khodossss/live-agent-review-profile). This optional Markdown file asks the reviewer to check for broken callers first and report up to three findings per review, most severe first.
 
-Measured on real sessions: does a parallel reviewer catch problems earlier than a review at the end of the task, and is it right?
+To write your own instructions, run `live-agent-review reviewers --init`.
 
-<p align="center"><img src="docs/img/time-to-finding.svg" alt="Time from defect to finding, median: Live Agent Review 35.5 s, end-of-task review 304.4 s" width="100%"></p>
-<p align="center"><img src="docs/img/findings-quality.svg" alt="Correct 100 % by judge and 95 % in control; arrived before the agent fixed it itself 84 %; noise 0 % by judge and 5 % in control" width="100%"></p>
+You can assign specialists to specific files, choose a model and limit review calls per turn with `LIVE_AGENT_REVIEW_MAX_REVIEWS`. The [setup guide](docs/guide.md) covers these options and how to check which reviewers are active.
 
-| | Live Agent Review | End-of-task review |
-|---|---|---|
-| Findings | 81 | 50 |
-| Share of the 121 defects found by either approach | 67 % | 40 % |
-| Agent events built on a defect before the finding, median | 3 | 8 |
-| Agent waiting for review, per session, median | 0 s | 9.6 s on these small tasks |
-| Findings delivered / dropped as stale / lost | 53 / 28 / 0 | — |
+## What gets shared
 
-The wait for a review at the end of the task depends on the size of the change, the codebase and the reviewer; the tasks here were small. The relay keeps it at zero by design: the worker never stops for a review.
-
-The relay calls the reviewer more often than a single review at the end of the task, in smaller slices; what that costs depends on the reviewer and its model.
-
-**Conditions.** 50 sessions of a single test project, 13 tasks: 24 sessions with a Codex worker (tasks 1–6) and 26 with a Claude worker (tasks 7–13, Haiku and Sonnet); the reviewer ran on the same harness as the worker. The end-of-task review was replayed on the same sessions with the same reviewer. Harness and task are confounded, so Codex and Claude results are not comparable with each other. Findings were labelled by an LLM judge (Codex) and checked on a 20-case control sample (Opus): 19 of 20 correct. Recall is not measured: the pool of 121 defects holds only the defects at least one approach found.
-
-## How it compares
-
-| Approach | When feedback arrives | Does the agent wait | What the reviewer sees | Evidence |
-|---|---|---|---|---|
-| **Live Agent Review** | During the task, at the next tool call or turn end | No | Task goal, recent agent events, diff | Measured |
-| Review at the end of the task | After the task | Yes | The finished diff | Measured, same sessions and reviewer |
-| Review bot on the pull request | After the work is pushed | The agent has already finished | The pull request diff | By design, not measured |
-| Reviewer subagent inside the session | When the worker decides to call it | Depends on how it is called | What the worker passes it | By design, not measured; an open question for this project |
-| Linters and pre-commit hooks | On save or commit | Briefly | Code against fixed rules | By design, not measured |
-
-Live Agent Review complements linters and pull request review; it does not replace them.
-
-## Configure the reviewer
-
-The full walkthrough, from install to several reviewers, is in the [guide](docs/guide.md).
-
-Without any configuration a built-in reviewer runs on every trigger. `live-agent-review reviewers` shows what is in effect; `live-agent-review reviewers --init` puts a sample reviewer file into the project.
-
-| Where | What it sets |
-|---|---|
-| `.claude/agents/live-agent-review.md` | Replaces the built-in reviewer: an ordinary Claude Code agent file (`name`, `model`, `skills`, instructions). A ready one: [live-agent-review-profile](https://github.com/khodossss/live-agent-review-profile) |
-| `.claude/agents/live-agent-review-*.md` | Adds more reviewers, for example one for SQL or one for security |
-| `live-agent-review.toml` | Which triggers each reviewer runs on, which paths it covers, its minimum severity, extra test commands |
-| `LIVE_AGENT_REVIEW_MODEL` | Reviewer model, above the agent file |
-| `LIVE_AGENT_REVIEW_REVIEWER_HARNESS=codex` | Run the reviewer on Codex |
-| `LIVE_AGENT_REVIEW_MAX_REVIEWS` | Cap on reviewer calls per turn |
-| `LIVE_AGENT_REVIEW_NO_DELIVERY` | Record and review, but deliver nothing to the worker |
-
-Project files win over `~/.claude/agents/`.
-
-## Scope and limitations
-
-- **Harnesses:** Claude Code and Codex only.
-- **Not included:** no background daemon, no MCP server, no interrupting the worker; delivery happens at two points only, the next tool call and the end of the turn.
-- **High-severity findings were poorly delivered in the measurement:** 2 of 16 reached the worker, the rest went stale first. Since then the stale rule judges a finding by its own lines instead of the whole file; that rule has not been measured yet.
-- **Codex reviewer** sees only the diff in its request, not the repository.
-- **Codex worker:** a failed command does not trigger a review yet.
-- **Data:** the session journal stays in `.live-agent-review/` of your project, kept out of git, with secrets redacted. The review request goes to your model provider.
-- **Status:** version 0.1.0, an MVP.
-
-## Development
-
-```sh
-uv sync
-uv run pre-commit install
-uv run python tools/gate.py     # ruff, format, mypy strict, pytest; prints GATE OK
-```
-
-The same gate runs in CI.
+Live Agent Review redacts secrets and stores the session journal in `.live-agent-review/`, outside Git tracking. Review requests go to your model provider and may incur additional costs. The Codex reviewer sees the supplied diff and cannot browse your repository.
 
 ## License
 

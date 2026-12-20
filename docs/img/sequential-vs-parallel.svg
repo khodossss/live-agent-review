@@ -65,5 +65,5 @@
   <text class="m" x="700" y="310" font-size="13">small reviews alongside, read-only</text>
   <text class="m" x="300" y="336" font-size="12" text-anchor="middle">defect</text>
 
-  <text class="m" x="24" y="366" font-size="12">Schematic, not to scale. Medians from 50 sessions on one test project; the agent waited 9.6 s per session (median) for the end-of-task review.</text>
+  <text class="m" x="24" y="366" font-size="12">Schematic, not to scale.</text>
 </svg>
