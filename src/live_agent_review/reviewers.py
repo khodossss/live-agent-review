@@ -27,7 +27,8 @@ printing. `model: inherit` or an empty one is no model. The relay never applies
 `tools`, `permissionMode`, `hooks`, `mcpServers` and the like: a reviewer only
 reads (see `review`).
 
-The schedule is the optional `live-agent-review.toml` of the store root, two tables.
+The schedule is the optional `live-agent-review.toml` of the store root: the key
+`mode` (how often reviews run, see `triggers`; checked here too) and two tables.
 `triggers` holds `test_commands`, a list of at most 50 non-empty command strings
 that R3 also takes for a test run (read by the hook through `triggers`, checked
 here too: a wrong table is a `ConfigError` with `[triggers]` in its text). The
@@ -183,9 +184,16 @@ def _check_model(model: str, where: str) -> str:
     return model
 
 
-def check_model_env() -> None:
+def check_env() -> None:
     """`LIVE_AGENT_REVIEW_MODEL`, if set, must be a plain model name: it goes into the
-    arguments of `claude`, which on Windows may be a `.cmd` run through cmd.exe."""
+    arguments of `claude`, which on Windows may be a `.cmd` run through cmd.exe.
+    `LIVE_AGENT_REVIEW_MODE`, if set, must name a mode."""
+    mode = os.environ.get(triggers.MODE_ENV)
+    if mode:
+        try:
+            triggers.check_mode(mode)
+        except ValueError as exc:
+            raise ConfigError(f"{triggers.MODE_ENV}: {exc}") from exc
     value = os.environ.get(MODEL_ENV)
     if value:
         _check_model(value, MODEL_ENV)
@@ -369,13 +377,18 @@ def _schedule(repo_root: Path, found: list[Reviewer]) -> list[Reviewer]:
         raise ConfigError(f"{CONFIG_FILE}: not UTF-8 ({exc})") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{CONFIG_FILE}: not valid TOML ({exc})") from exc
-    extra = sorted(set(data) - {"reviewers", "triggers"})
+    extra = sorted(set(data) - {"mode", "reviewers", "triggers"})
     if extra:
         raise _fail(
             "",
             extra[0],
-            "unknown key (only the tables 'reviewers' and 'triggers' are known)",
+            "unknown key (known: 'mode' and the tables 'reviewers' and 'triggers')",
         )
+    if "mode" in data:
+        try:
+            triggers.check_mode(data["mode"])
+        except ValueError as exc:
+            raise ConfigError(f"{CONFIG_FILE}: mode: {exc}") from exc
     if "triggers" in data:
         try:
             triggers.parse_triggers_table(data["triggers"])
@@ -583,7 +596,14 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         f"one, or {REPLACEMENT} when that agent is there. [reviewers.{REPLACEMENT}] "
         "is the same reviewer; give one of the two, not both.",
         f"  To turn the main reviewer off: [reviewers.{BUILT_IN}] enabled = false.",
-        "  Triggers (`rules`):",
+        "  How often reviews run: `mode` at the top of the file, or env "
+        f"{triggers.MODE_ENV} above it (default: {triggers.DEFAULT_MODE}):",
+        *(
+            f"    {m.name:<9} {m.changed_files}+ files or {m.edit_events}+ edits, "
+            f"triggers {', '.join(m.rules)}, at most {m.max_reviews} calls per turn"
+            for m in triggers.MODES.values()
+        ),
+        "  Triggers (`rules`), numbers of the default mode:",
         "    R1  end of a turn that came after a code change",
         f"    R2  volume: {triggers.MIN_CHANGED_FILES}+ different files changed, or "
         f"{triggers.MIN_EDIT_EVENTS}+ edits",
@@ -591,7 +611,8 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         f"    R4  a series of {triggers.FAILURE_STREAK} failed tool calls in a row",
         "  Each chosen reviewer is a separate model call and counts against the "
         f"limit {triggers.MAX_REVIEWS_ENV} (default "
-        f"{triggers.DEFAULT_MAX_REVIEWS} calls per turn; a turn begins with a prompt).",
+        f"{triggers.DEFAULT_MAX_REVIEWS} calls per turn, or that of the mode; a turn "
+        "begins with a prompt).",
         "  `live-agent-review reviewers --init` puts a sample "
         f"{REPLACEMENT}.md into .claude/agents/ of the relay root (it never "
         "overwrites).",

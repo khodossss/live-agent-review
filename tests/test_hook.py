@@ -440,11 +440,11 @@ def test_a_snapshot_budget_spent_on_the_first_copy_is_a_worktree_error(
     call({**base, "hook_event_name": "UserPromptSubmit", "prompt": "go"}, monkeypatch)
     (root / "mine.py").write_text("1\n", encoding="utf-8")
     (tmp_path / "wt" / "theirs.py").write_text("1\n", encoding="utf-8")
-    monkeypatch.setattr(worktree, "SNAPSHOT_BUDGET_SECONDS", 0.3)
+    monkeypatch.setattr(worktree, "SNAPSHOT_BUDGET_SECONDS", 1.5)
     real = subprocess.run
 
     def slow(*args: object, **kwargs: object) -> object:
-        time.sleep(0.4)
+        time.sleep(1.6)
         return real(*args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(subprocess, "run", slow)

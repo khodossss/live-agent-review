@@ -74,6 +74,15 @@ waits for the nearest delivery boundary (see `delivery`). The chain is finite:
 each review moves the boundary to its `upto`, and the reviewer session writes no
 events to the worker's journal (`REVIEWER_ENV`, the hook does nothing in it).
 
+A review whose schedule leaves no reviewer for its rule or files is recorded
+(`skipped`, `no_reviewer`) and reads nothing, so it does not move the boundary:
+the next review gets those changes too. The rules do not act on the same events
+twice (`judged_to`), or every later event would start another skip; only the end
+of a turn looks back over the whole window (`_rule`). So a reviewer that runs on
+R1 alone gets the work of the turn although R2 or R3 fired earlier in it. With
+several reviewers the window is one for all: a review that any of them did moves
+it for the others as well.
+
 The decision judges the newest `TRIGGER_MAX_LINES` events after the boundary
 (an approximation, see `Store.events_tail`); the review itself gets the whole
 window.
@@ -96,6 +105,15 @@ environment variable `LIVE_AGENT_REVIEW_SPAWN_FLAGS` (an integer) replaces the
 Windows flags, and on POSIX switches the new session off when it is `0`; it
 exists only so a probe can remove the flags one at a time.
 
+Modes (`MODES`) set how often the reviewer is called: the volume of R2, which
+rules open a review, the ceiling per turn. `balanced` is the behaviour without
+a mode. The mode is `LIVE_AGENT_REVIEW_MODE`, else the top-level `mode` of
+`live-agent-review.toml`, else `balanced`; `LIVE_AGENT_REVIEW_MAX_REVIEWS` stands
+above the ceiling of any mode. On the hook's path a wrong mode reads as
+`balanced`, silently (`load_mode`); the review and `live-agent-review reviewers`
+report it (`check_mode`). `tomllib` is imported only when the file has the word
+`mode` in it.
+
 Imports stay light: this module is on the hook's path; `subprocess` is
 imported only when a process is started.
 """
@@ -108,11 +126,17 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from live_agent_review.models import REVIEWER_ENV, Event, EventType
-from live_agent_review.store import START_GRACE_SECONDS, Store, boundary_of
+from live_agent_review.store import (
+    START_GRACE_SECONDS,
+    Store,
+    boundary_of,
+    judged_to,
+)
 
 CODE_EDIT_TOOLS = frozenset({"Edit", "Write", "NotebookEdit"})
 SHELL_TOOLS = frozenset({"Bash", "PowerShell", "apply_patch"})
@@ -132,6 +156,40 @@ TRIGGER_MAX_LINES = 500
 MAX_REVIEWS_ENV = "LIVE_AGENT_REVIEW_MAX_REVIEWS"
 # Each review is a model call; twenty per turn bounds the cost of a long one.
 DEFAULT_MAX_REVIEWS = 20
+MODE_ENV = "LIVE_AGENT_REVIEW_MODE"
+DEFAULT_MODE = "balanced"
+
+
+@dataclass(frozen=True)
+class Mode:
+    """How often the reviewer is called."""
+
+    name: str
+    changed_files: int
+    edit_events: int
+    rules: tuple[str, ...]
+    max_reviews: int
+
+
+# The numbers come from replaying the journals of 26 recorded Claude Code
+# sessions through `due_rule`: 246 reviews under `balanced` (248 were made for
+# real), 95 under `economy`, 313 under `thorough`. The ceiling alone does not
+# save anything there: no session made more than 14 calls.
+MODES = {
+    mode.name: mode
+    for mode in (
+        Mode("economy", 6, 12, ("R1", "R2", "R4"), 5),
+        Mode(
+            DEFAULT_MODE,
+            MIN_CHANGED_FILES,
+            MIN_EDIT_EVENTS,
+            ("R1", "R2", "R3", "R4"),
+            DEFAULT_MAX_REVIEWS,
+        ),
+        Mode("thorough", 2, 3, ("R1", "R2", "R3", "R4"), 40),
+    )
+}
+BALANCED = MODES[DEFAULT_MODE]
 SPAWN_FLAGS_ENV = "LIVE_AGENT_REVIEW_SPAWN_FLAGS"
 
 _TEST_COMMAND = re.compile(
@@ -311,6 +369,31 @@ def load_test_commands(repo_root: Path) -> tuple[str, ...]:
         return ()
 
 
+def check_mode(value: object) -> Mode:
+    """The mode named `value`; `ValueError` saying what is wrong."""
+    mode = MODES.get(value) if isinstance(value, str) else None
+    if mode is None:
+        raise ValueError(f"unknown mode {value!r} (known: {', '.join(MODES)})")
+    return mode
+
+
+def load_mode(repo_root: Path) -> Mode:
+    """The mode in effect, `BALANCED` for any problem (see the module docstring)."""
+    try:
+        name = os.environ.get(MODE_ENV)
+        if name:
+            return check_mode(name)
+        raw = (repo_root / "live-agent-review.toml").read_bytes()
+        if b"mode" not in raw:
+            return BALANCED
+        import tomllib
+
+        data = tomllib.loads(raw.decode("utf-8-sig"))
+        return check_mode(data.get("mode", DEFAULT_MODE))
+    except (OSError, ValueError):  # TOMLDecodeError, UnicodeDecodeError included
+        return BALANCED
+
+
 def _shell_command(event: Event) -> str | None:
     if (
         event.type not in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED)
@@ -336,8 +419,10 @@ def _is_test_run(event: Event, test_commands: Sequence[str] = ()) -> bool:
 def due_rule(
     events: Sequence[Event],
     test_commands: Callable[[], Sequence[str]] | None = None,
+    mode: Mode = BALANCED,
 ) -> str | None:
-    """`"R1"`..`"R4"` for the first rule that fires on these events, else None.
+    """`"R1"`..`"R4"` for the first rule of `mode` that fires on these events,
+    else None.
     `test_commands` gives the user's list for R3; see the module docstring for
     when it is called (at most once)."""
     changes = [e for e in events if is_code_change(e)]
@@ -351,9 +436,13 @@ def due_rule(
     files: set[str] = set()
     for change in changes:
         files.update(changed_paths(change) or [change.id])
-    if len(files) >= MIN_CHANGED_FILES or len(changes) >= MIN_EDIT_EVENTS:
+    if len(files) >= mode.changed_files or len(changes) >= mode.edit_events:
         return "R2"
-    if first_change is not None and _r3(events[first_change:], test_commands):
+    if (
+        "R3" in mode.rules
+        and first_change is not None
+        and _r3(events[first_change:], test_commands)
+    ):
         return "R3"
     calls = [
         e for e in events if e.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED)
@@ -364,6 +453,23 @@ def due_rule(
     ):
         return "R4"
     return None
+
+
+def _rule(
+    events: Sequence[Event],
+    seen: str | None,
+    test_commands: Callable[[], Sequence[str]],
+    mode: Mode,
+) -> str | None:
+    """The rule due on the window `events`, of which the ones up to the event
+    `seen` already started a review that no reviewer took."""
+    at = next((i + 1 for i, e in enumerate(events) if e.id == seen), 0)
+    changed = False
+    for i, event in enumerate(events):
+        changed = changed or is_code_change(event)
+        if changed and i >= at and event.type is EventType.TURN_FINISHED:
+            return "R1"
+    return due_rule(events[at:], test_commands, mode)
 
 
 def _r3(
@@ -432,14 +538,14 @@ def calls_in_turn(rows: Sequence[dict[str, Any]], turn: str | None) -> int:
     )
 
 
-def max_reviews() -> int:
+def max_reviews(mode: Mode = BALANCED) -> int:
     raw = os.environ.get(MAX_REVIEWS_ENV)
     if raw:
         try:
             return int(raw)
         except ValueError:
             pass
-    return DEFAULT_MAX_REVIEWS
+    return mode.max_reviews
 
 
 def _spawn_kwargs() -> dict[str, Any]:
@@ -502,9 +608,12 @@ def maybe_start_review(
     boundary = boundary_of(rows)
     events = store.events_tail(session_id, boundary, TRIGGER_MAX_LINES)
     turn = turn_of(trigger, events, rows)
-    if calls_in_turn(rows, turn) >= max_reviews():
+    mode = load_mode(store.repo_root)
+    if calls_in_turn(rows, turn) >= max_reviews(mode):
         return
-    rule = due_rule(events, lambda: load_test_commands(store.repo_root))
+    rule = _rule(
+        events, judged_to(rows), lambda: load_test_commands(store.repo_root), mode
+    )
     if rule is None:
         return
     review_id = uuid.uuid4().hex

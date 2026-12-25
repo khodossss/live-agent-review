@@ -622,11 +622,11 @@ def test_one_budget_covers_all_copies_of_a_snapshot(
     worktree.baseline(store, "s1", repo, now=time.time())
     (repo / "mine.py").write_text("1\n", encoding="utf-8")
     (wt / "theirs.py").write_text("1\n", encoding="utf-8")
-    monkeypatch.setattr(worktree, "SNAPSHOT_BUDGET_SECONDS", 0.3)
+    monkeypatch.setattr(worktree, "SNAPSHOT_BUDGET_SECONDS", 1.5)
     real = subprocess.run
 
     def slow(*args: object, **kwargs: object) -> object:
-        time.sleep(0.4)  # the first copy uses the whole budget
+        time.sleep(1.6)  # the first copy uses the whole budget
         return real(*args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(subprocess, "run", slow)

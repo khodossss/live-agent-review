@@ -142,7 +142,8 @@ of `fingerprints`) it rebuilds the diff the reviewers saw, except uncommitted
 changes and the cut at `MAX_DIFF_CHARS`), diff_cut (True when the diff was cut
 at `MAX_DIFF_CHARS`; a new file read in part always runs past that mark, so it
 is the only cut), request_saved (True when debug mode kept this call's
-request), binary, model, exit_code, permission_denials, cost_usd, and
+request), binary, model, exit_code, permission_denials, cost_usd, usage
+(tokens of the call, see `usage`; None when not known), and
 `subtype`/`stderr_tail` when they explain a failure. No request text, no diff.
 Each stored finding carries the review's `review_id`, the time it was stored
 (`Finding.ts`) and the name of the reviewer (`Finding.reviewer`). The process
@@ -172,7 +173,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from live_agent_review import redact, reviewers, triggers
+from live_agent_review import redact, reviewers, triggers, usage
 from live_agent_review.capture import is_secret_file
 from live_agent_review.models import (
     REVIEWER_ENV,
@@ -676,7 +677,7 @@ def reviewer_argv(
 ) -> list[str]:
     """The arguments of one reviewer call; the relay and `call_reviewer` both
     build them here. The model is `reviewers.effective_model` (check the
-    environment with `reviewers.check_model_env` first); `add_dirs` are the
+    environment with `reviewers.check_env` first); `add_dirs` are the
     folders outside the call's cwd the reviewer may read."""
     return [
         binary,
@@ -738,6 +739,7 @@ def _ask(
         argv = [
             str(Path(binary).resolve()) if Path(binary).is_file() else binary,
             "exec",
+            "--json",  # events on stdout: the last one names the tokens
             "--ignore-user-config",
             "--disable",
             "hooks",
@@ -759,8 +761,9 @@ def _ask(
         model = os.environ.get(reviewers.MODEL_ENV) or reviewer.model
         if model:
             argv.extend(["--model", model])
-        code, _, _ = _invoke([*argv, "-"], request, directory, timeout)
+        code, out, _ = _invoke([*argv, "-"], request, directory, timeout)
         info["exit_code"] = code
+        info["usage"] = usage.from_codex(out)
         if code is None:
             raise _ReviewFailedError("timeout")
         if code:
@@ -780,8 +783,9 @@ def _read_answer(
     code: int | None, out: str, err: str, into: dict[str, Any]
 ) -> list[Any]:
     """The findings list of a finished call. Fills `exit_code`, `stderr_tail`,
-    `subtype`, `permission_denials` and `cost_usd` of `into` as far as the answer
-    goes; raises `_ReviewFailedError` (`timeout`, `exit_code`, `invalid_output`)."""
+    `subtype`, `permission_denials`, `cost_usd` and `usage` of `into` as far as the
+    answer goes (a useless answer was paid for too); raises
+    `_ReviewFailedError` (`timeout`, `exit_code`, `invalid_output`)."""
     into["exit_code"] = code
     if code is None:
         raise _ReviewFailedError("timeout")
@@ -795,15 +799,16 @@ def _read_answer(
     if not isinstance(parsed, dict):
         raise _ReviewFailedError("invalid_output")
     into["subtype"] = parsed.get("subtype")
+    into["usage"] = usage.from_claude(parsed)
+    cost = parsed.get("total_cost_usd")
+    if isinstance(cost, int | float) and not isinstance(cost, bool):
+        into["cost_usd"] = cost
     structured = parsed.get("structured_output")
     items = structured.get("findings") if isinstance(structured, dict) else None
     if parsed.get("is_error") or not isinstance(items, list):
         raise _ReviewFailedError("invalid_output")
     denials = parsed.get("permission_denials")
     into["permission_denials"] = len(denials) if isinstance(denials, list) else 0
-    cost = parsed.get("total_cost_usd")
-    if isinstance(cost, int | float) and not isinstance(cost, bool):
-        into["cost_usd"] = cost
     return items
 
 
@@ -859,7 +864,7 @@ def call_reviewer(
     reason: str | None = None
     try:
         _harness()
-        reviewers.check_model_env()
+        reviewers.check_env()
         model = reviewers.effective_model(reviewer)
         if not reviewers.MODEL_PATTERN.fullmatch(model):
             raise reviewers.ConfigError(f"model {model!r} is not a model name")
@@ -1195,7 +1200,7 @@ def _call_reviewer(
 ) -> None:
     """One reviewer call and its findings; fills `row`, raises on failure."""
     cap_used = triggers.calls_in_turn(store.reviews(session_id), row.get("turn"))
-    if cap_used >= triggers.max_reviews():
+    if cap_used >= triggers.max_reviews(triggers.load_mode(repo_root)):
         row["outcome"], row["reason"] = "skipped", "cap"
         return
     binary = _binary()
@@ -1293,6 +1298,7 @@ def _new_row(common: dict[str, Any], reviewer: str | None) -> dict[str, Any]:
         "exit_code": None,
         "permission_denials": None,
         "cost_usd": None,
+        "usage": None,
     }
 
 
@@ -1385,7 +1391,7 @@ def _run_calls(
         return [row]
     try:
         _harness()
-        reviewers.check_model_env()
+        reviewers.check_env()
         found = reviewers.load(repo_root)
     except (reviewers.ConfigError, OSError) as exc:
         _log_error(repo_root, f"review {common['review_id']}", str(exc))

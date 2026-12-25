@@ -363,3 +363,72 @@ def test_merge_takes_over_a_hook_installed_under_an_earlier_name(module: str) ->
     for name in EVENTS:
         handlers = [h for g in settings["hooks"][name] for h in g["hooks"]]
         assert [h["command"] for h in handlers] == ["py -m live_agent_review.cli hook"]
+
+
+def run_uninstall(root: Path) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = install.uninstall(root, out, err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_uninstall_gives_back_the_settings_of_the_user(repo: Path) -> None:
+    original: dict[str, Any] = {
+        "permissions": {"allow": ["Bash(ls)"]},
+        "env": {"A": "я"},
+        "hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": []}],
+            "SessionStart": [],
+        },
+    }
+    settings_path(repo).parent.mkdir()
+    settings_path(repo).write_text(json.dumps(original), encoding="utf-8")
+    assert run_install(repo)[0] == 0
+    assert run_uninstall(repo)[0] == 0
+    assert load(repo) == original
+    assert list(load(repo)["hooks"]) == ["Stop", "PreToolUse", "SessionStart"]
+
+
+def test_uninstall_keeps_a_handler_the_user_put_beside_ours(repo: Path) -> None:
+    run_install(repo)
+    data = load(repo)
+    mine = {"type": "command", "command": "echo mine"}
+    data["hooks"]["Stop"][0]["hooks"].append(mine)
+    settings_path(repo).write_text(json.dumps(data), encoding="utf-8")
+    assert run_uninstall(repo)[0] == 0
+    assert load(repo) == {"hooks": {"Stop": [{"hooks": [mine]}]}}
+
+
+def test_uninstall_removes_the_files_only_we_filled(repo: Path) -> None:
+    install.run(repo, io.StringIO(), io.StringIO(), debug=True)
+    install.run(repo, io.StringIO(), io.StringIO(), codex=True)
+    journal = repo / ".live-agent-review" / "sessions" / "s"
+    journal.mkdir(parents=True)
+    code, out, _ = run_uninstall(repo)
+    assert code == 0 and "restart" in out
+    assert not (repo / ".claude").exists() and not (repo / ".codex").exists()
+    assert journal.is_dir()  # what was recorded is the user's to delete
+
+
+def test_uninstall_without_hooks_changes_nothing(repo: Path) -> None:
+    code, out, _ = run_uninstall(repo)
+    assert code == 0 and "no hooks" in out
+    settings_path(repo).parent.mkdir()
+    settings_path(repo).write_bytes(b'{"env":{}}')
+    assert run_uninstall(repo)[0] == 0
+    assert settings_path(repo).read_bytes() == b'{"env":{}}'
+
+
+def test_uninstall_does_not_touch_broken_settings(repo: Path) -> None:
+    settings_path(repo).parent.mkdir()
+    settings_path(repo).write_bytes(b"{ live_agent_review.cli hook")
+    code, _, err = run_uninstall(repo)
+    assert code == 1 and "not valid JSON" in err
+    assert settings_path(repo).read_bytes() == b"{ live_agent_review.cli hook"
+
+
+def test_cli_uninstall_runs_in_cwd(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_install(repo)
+    monkeypatch.chdir(repo)
+    assert cli.main(["uninstall"]) == 0
+    assert not settings_path(repo).exists()

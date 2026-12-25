@@ -34,7 +34,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep the redacted request of each review in .live-agent-review "
         "(a plain install turns it off)",
     )
+    commands.add_parser(
+        "uninstall", help="take the hooks out of this repo, keep everything else"
+    )
     commands.add_parser("status", help="show sessions, events and findings")
+    usage_cmd = commands.add_parser(
+        "usage", help="show the tokens and dollars the reviewer spent"
+    )
+    usage_cmd.add_argument(
+        "--session", help="one session, by the beginning of its id, in detail"
+    )
     listing = commands.add_parser(
         "reviewers", help="show the reviewers found and how to set them up"
     )
@@ -90,7 +99,7 @@ def _run_reviewers(cwd: Path, init: bool) -> int:
     lines: list[str] = []
     warnings: list[str] = []
     try:
-        reviewers.check_model_env()
+        reviewers.check_env()
         found, warnings = reviewers.load_with_warnings(root)
         lines = reviewers.describe(found)
     except reviewers.ConfigError as exc:
@@ -144,6 +153,31 @@ def _run_status(cwd: Path) -> int:
     return 0
 
 
+def _run_usage(cwd: Path, wanted: str | None) -> int:
+    from live_agent_review import triggers, usage
+    from live_agent_review.store import Store
+
+    root = _relay_root(cwd)
+    store = Store(root)
+    print(f"relay root: {root}")
+    print(f"mode: {triggers.load_mode(root).name}")
+    try:
+        folders = sorted(
+            (p for p in (store.root / "sessions").iterdir() if p.is_dir()),
+            key=lambda p: p.stat().st_mtime,
+        )
+    except OSError:
+        folders = []
+    names = [p.name for p in folders if p.name.startswith(wanted or "")]
+    if not names:
+        print("no such session" if wanted else "no sessions recorded")
+        return 1 if wanted else 0
+    sessions = [(name, store.reviews(name)) for name in names]
+    for line in usage.report(sessions, details=wanted is not None):
+        print(line)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
     if words[:1] == ["hook"]:
@@ -155,8 +189,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return review.run(Path.cwd(), args.session, args.review_id)
     if args.command == "install":
-        from live_agent_review import install
+        from live_agent_review import install, persist
 
+        if persist.temporary(sys.prefix):
+            return persist.install(words, sys.stdout, sys.stderr)
         return install.run(
             Path.cwd(),
             sys.stdout,
@@ -164,8 +200,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             debug=args.debug,
             codex=args.harness == "codex",
         )
+    if args.command == "uninstall":
+        from live_agent_review import install
+
+        return install.uninstall(Path.cwd(), sys.stdout, sys.stderr)
     if args.command == "reviewers":
         return _run_reviewers(Path.cwd(), args.init)
+    if args.command == "usage":
+        return _run_usage(Path.cwd(), args.session)
     return _run_status(Path.cwd())
 
 

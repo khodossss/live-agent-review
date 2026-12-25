@@ -9,7 +9,7 @@ import pytest
 from live_agent_review.cli import build_parser, main
 
 
-@pytest.mark.parametrize("command", ["hook", "install", "status"])
+@pytest.mark.parametrize("command", ["hook", "install", "status", "uninstall", "usage"])
 def test_parser_knows_command(command: str) -> None:
     assert build_parser().parse_args([command]).command == command
 

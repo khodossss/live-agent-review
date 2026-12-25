@@ -16,19 +16,16 @@ The agent can move key generation outside the retry loop and test the timeout ca
 
 ## Quick start
 
-Install with [uv](https://docs.astral.sh/uv/) and open your Git project.
-
-```sh
-uv tool install git+https://github.com/khodossss/live-agent-review
-cd your-project
-```
+You need [uv](https://docs.astral.sh/uv/) and a Git project. Run in the project's root:
 
 **Claude Code**
 
 ```sh
-live-agent-review install
+uvx live-agent-review install
 claude
 ```
+
+This installs the `live-agent-review` command with `uv tool install` and adds hooks to `.claude/settings.local.json`. Your own settings there stay as they are. If the command is not found afterwards, run `uv tool update-shell` and open a new terminal.
 
 By default, the reviewer runs in a separate Claude Code session. Make sure `claude` is on your `PATH`.
 
@@ -36,7 +33,7 @@ By default, the reviewer runs in a separate Claude Code session. Make sure `clau
 <summary><b>Codex</b></summary>
 
 ```sh
-live-agent-review install --harness codex
+uvx live-agent-review install --harness codex
 export LIVE_AGENT_REVIEW_REVIEWER_HARNESS=codex   # PowerShell: $env:LIVE_AGENT_REVIEW_REVIEWER_HARNESS = "codex"
 codex
 ```
@@ -56,12 +53,25 @@ With an end-of-task review, the agent may build several more changes on top of a
 
 ## Results
 
-In our benchmark with the built-in reviewer, the median time from introducing a bug to flagging it fell from **just over five minutes to 35.5 seconds**. The agent received **84% of findings** before it fixed the issue on its own.
+We measured 50 recorded sessions of one test project. The median time from a problem appearing in the code to a finding about it was **35.5 seconds** with Live Agent Review and **304 seconds** with a single review at the end of the task.
+
+For **84% of the 81 findings**, the problem was still in the code when the finding was ready. **65%** reached the agent. The other 35% were dropped because the file had changed by then.
 
 <p align="center">
-  <img src="docs/img/time-to-finding.svg" alt="Median time to flag a bug was 35.5 seconds with Live Agent Review and 304.4 seconds with end-of-task review." width="100%">
-  <img src="docs/img/findings-quality.svg" alt="Codex rated 100% of findings correct. 84% arrived before the agent fixed the issue on its own." width="100%">
+  <img src="docs/img/time-to-finding.svg" alt="Median time from defect to finding: 35.5 seconds with Live Agent Review, 304.4 seconds with a review at the end of the task." width="100%">
+  <img src="docs/img/findings-quality.svg" alt="Of 81 findings, an LLM judge rated 100% correct. For 84% the problem was still in the code when the finding was ready. 65% reached the agent." width="100%">
 </p>
+
+<details>
+<summary><b>How this was measured, and what it does not show</b></summary>
+
+- **Sessions.** 13 small tasks in one project: 24 sessions with a Codex agent and 26 with a Claude agent (Haiku and Sonnet). The built-in reviewer ran on the same tool as the agent.
+- **Comparison.** The end-of-task review was run afterwards on the recorded result of each session, with the same reviewer. It gave 50 findings. The two medians cover different sets of findings, so they do not say how much sooner one and the same problem is found.
+- **Correctness.** An LLM judge (Codex) rated all 81 findings correct. A second model (Opus) re-checked 20 of them and agreed on 19. No person labelled them.
+- **Dropped findings.** Of the 28 dropped, 16 were still valid when the review finished. At the time, any change of the file dropped a finding. The current version compares the lines the finding points to. Its delivery rate has not been measured.
+- **Not measured.** How many problems both reviews miss, and whether tasks end up better or faster than without a review.
+
+</details>
 
 ## How it works
 
@@ -88,9 +98,25 @@ To write your own instructions, run `live-agent-review reviewers --init`.
 
 You can assign specialists to specific files, choose a model and limit review calls per turn with `LIVE_AGENT_REVIEW_MAX_REVIEWS`. The [setup guide](docs/guide.md) covers these options and how to check which reviewers are active.
 
+## Cost
+
+Every review is an extra model call. On 26 recorded Claude Code sessions of our test project, the reviewer added 49% to what the agents themselves cost, from 28% to 112% in a single session. A single review at the end of each task added 22%.
+
+- **See it.** `live-agent-review usage` shows calls, tokens and dollars per session. Codex reports tokens only.
+- **Set it.** Put `mode = "economy"` at the top of `live-agent-review.toml`. By our estimate it makes about 60% fewer calls than the default `balanced`. `thorough` makes about 27% more. We have not measured how many findings a mode gains or loses.
+
+The [guide](docs/guide.md#5-cost) has the details.
+
+## Remove
+
+```sh
+live-agent-review uninstall        # in the project: removes the hooks, keeps your settings
+uv tool uninstall live-agent-review
+```
+
 ## What gets shared
 
-Live Agent Review redacts secrets and stores the session journal in `.live-agent-review/`, outside Git tracking. Review requests go to your model provider and may incur additional costs. The Codex reviewer sees the supplied diff and cannot browse your repository.
+Live Agent Review redacts secrets it recognizes by common patterns and stores the session journal in `.live-agent-review/`, outside Git tracking. Review requests go to your model provider. The Codex reviewer sees the supplied diff and cannot browse your repository.
 
 ## License
 

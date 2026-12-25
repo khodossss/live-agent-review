@@ -284,7 +284,14 @@ def _create_exclusive(path: Path, data: bytes) -> bool:
 def boundary_of(rows: Sequence[dict[str, Any]]) -> str | None:
     """The review boundary: `upto` of the last row whose review still held its
     lock (`lock_lost` rows are late rows of reviews taken for abandoned; their
-    `upto` may be older than the boundary already set)."""
+    `upto` may be older than the boundary already set). A review that no
+    reviewer took (`no_reviewer`) read nothing: what it covered still waits."""
+    return judged_to([r for r in rows if r.get("reason") != "no_reviewer"])
+
+
+def judged_to(rows: Sequence[dict[str, Any]]) -> str | None:
+    """The last event the trigger rules have already acted on: `boundary_of`
+    with the `no_reviewer` rows counted."""
     for row in reversed(rows):
         if row.get("lock_lost") is not True:
             upto = row.get("upto")

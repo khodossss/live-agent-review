@@ -153,7 +153,7 @@ def test_plain_text_is_unchanged() -> None:
         "    d['a']\nKeyError: 'a'",
         "commit 81d32a4 fixes it",
         "edit src/live_agent_review/store.py now",
-        "C:/Users/khodo/AppData/Local/Temp/claude/s/458409271826/scratchpad/x",
+        "C:/Users/u/AppData/Local/Temp/claude/s/458409271826/scratchpad/x",
         "z" * 60,
         "Basic functionality works",
         "task-abcdefghijklmnopqrstuv",

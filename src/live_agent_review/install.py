@@ -1,4 +1,5 @@
-"""`live-agent-review install`: put the relay's hooks into the worker repo's settings.
+"""`live-agent-review install` and `uninstall`: the relay's hooks in the settings
+of the worker repo.
 
 Writes to `.claude/settings.local.json` of the repo it runs in (the shared
 `.claude/settings.json` is never touched) and adds the relay's paths to the
@@ -29,6 +30,11 @@ Invariants:
   reason on stderr; the hooks stay installed;
 - a fixed hint about `live-agent-review reviewers` (the interpreter of the hooks,
   without `-I`) is printed right after `debug:`; install reads no reviewer file.
+
+`uninstall` takes out the relay's own handlers, for Claude Code and Codex, and
+what became empty by that; everything else in the files stays as it was. A file
+left with nothing in it is deleted. The recorded sessions and the lines of the
+exclude list stay (they keep the sessions out of commits).
 """
 
 from __future__ import annotations
@@ -56,6 +62,7 @@ LEGACY_MARKERS = ("agent_relay.cli hook", "live_reviewer.cli hook")
 # ended at 6.4-6.6 s, past a 5 s limit, and every output was dropped.
 HOOK_TIMEOUT_SECONDS = 10
 SETTINGS = Path(".claude") / "settings.local.json"
+CODEX_HOOKS = Path(".codex") / "hooks.json"
 EXCLUDE_LINES = ("/.live-agent-review/", "/.claude/settings.local.json")
 
 
@@ -133,11 +140,7 @@ def _merge(
             if not isinstance(handlers, list):
                 continue
             for handler in handlers:
-                if (
-                    isinstance(handler, dict)
-                    and isinstance(handler.get("command"), str)
-                    and any(m in handler["command"] for m in (MARKER, *LEGACY_MARKERS))
-                ):
+                if _is_ours(handler):
                     ours = handler
                     break
             if ours is not None:
@@ -165,6 +168,89 @@ def _merge(
         else:
             result[name] = "unchanged"
     return result
+
+
+def _is_ours(handler: object) -> bool:
+    command = handler.get("command") if isinstance(handler, dict) else None
+    return isinstance(command, str) and any(
+        mark in command for mark in (MARKER, *LEGACY_MARKERS)
+    )
+
+
+def _strip(settings: dict[str, Any]) -> int:
+    """Take our handlers out of `settings`; how many there were. A group, an
+    event or `hooks` goes only when it is our handler that made it non-empty."""
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return 0
+    removed = 0
+    for name, groups in list(hooks.items()):
+        if not isinstance(groups, list):
+            continue
+        kept = []
+        for group in groups:
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            if isinstance(handlers, list):
+                rest = [h for h in handlers if not _is_ours(h)]
+                removed += len(handlers) - len(rest)
+                if handlers and not rest:
+                    continue
+                group["hooks"] = rest
+            kept.append(group)
+        if groups and not kept:
+            del hooks[name]
+        else:
+            hooks[name] = kept
+    if removed and not hooks:
+        del settings["hooks"]
+    return removed
+
+
+def uninstall(root: Path, stdout: TextIO, stderr: TextIO) -> int:
+    done = 0
+    for target in (SETTINGS, CODEX_HOOKS):
+        path = root / target
+        try:
+            if not path.exists():
+                continue
+            text = path.read_text(encoding="utf-8-sig")
+            if not any(mark in text for mark in (MARKER, *LEGACY_MARKERS)):
+                continue
+            settings = json.loads(text)
+            removed = _strip(settings) if isinstance(settings, dict) else 0
+            if not removed:
+                continue
+            if settings:
+                _write_atomic(
+                    path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+                )
+            else:
+                path.unlink()
+                if not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+        except ValueError as exc:
+            print(
+                f"live-agent-review uninstall: {path}: not valid JSON ({exc}); "
+                "left as it is",
+                file=stderr,
+            )
+            return 1
+        except OSError as exc:
+            print(f"live-agent-review uninstall: {exc}", file=stderr)
+            return 1
+        done += removed
+        print(f"{path}: {removed} hooks removed", file=stdout)
+    if not done:
+        print(f"no hooks of Live Agent Review in {root}", file=stdout)
+        return 0
+    print("restart the coding agent if it is running in this project", file=stdout)
+    store = root / STORE_DIR
+    if store.is_dir():
+        print(
+            f"recorded sessions stay in {store}; delete it if you do not need them",
+            file=stdout,
+        )
+    return 0
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -239,7 +325,7 @@ def run(
     *,
     codex: bool = False,
 ) -> int:
-    target = Path(".codex/hooks.json") if codex else SETTINGS
+    target = CODEX_HOOKS if codex else SETTINGS
     events = ("UserPromptSubmit", "PostToolUse", "Stop") if codex else EVENTS
     path = root / target
     try:

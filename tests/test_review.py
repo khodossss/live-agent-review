@@ -79,9 +79,14 @@ if "--output-schema" in sys.argv:
     with open(sys.argv[sys.argv.index("-o")+1],"w") as answer:
         json.dump({"findings":found},answer)
     print("ignored")
+    print(json.dumps({"type": "turn.completed", "usage": {
+        "input_tokens": 10, "cached_input_tokens": 6, "output_tokens": 2}}))
     sys.exit(0)
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
                   "total_cost_usd": 0.0123, "permission_denials": [1, 2],
+                  "modelUsage": {"m": {"inputTokens": 1, "outputTokens": 2,
+                                       "cacheReadInputTokens": 3,
+                                       "cacheCreationInputTokens": 4}},
                   "structured_output": {"findings": found}}))
 """
 
@@ -260,6 +265,7 @@ def test_successful_review(
     assert row["boundary"] is None and row["events_during"] == 0
     assert before <= row["process_started"] <= row["findings_ready"] <= row["finished"]
     assert row["permission_denials"] == 2 and row["cost_usd"] == 0.0123
+    assert row["usage"] == {"input": 1, "cache_write": 4, "cache_read": 3, "output": 2}
     assert row["exit_code"] == 0 and row["model"] == "sonnet"
     prints = row["fingerprints"]
     assert sorted(Path(p).name for p in prints) == ["a.py", "b.py"]
@@ -2390,6 +2396,9 @@ def test_codex_review(
         )
     )
     assert row.get("reason") == reason and row["model_called"]
+    if mode == "ok":
+        tokens = {"input": 4, "cache_write": 0, "cache_read": 6, "output": 2}
+        assert "--json" in args and row["usage"] == tokens
 
 
 def placed_finding(lines: Any) -> dict[str, Any]:

@@ -579,7 +579,7 @@ def test_the_model_env_is_checked_too_good(
     monkeypatch: pytest.MonkeyPatch, model: str
 ) -> None:
     monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", model)
-    reviewers.check_model_env()
+    reviewers.check_env()
 
 
 @pytest.mark.parametrize("model", BAD_MODELS)
@@ -588,12 +588,12 @@ def test_the_model_env_is_checked_too_bad(
 ) -> None:
     monkeypatch.setenv("LIVE_AGENT_REVIEW_MODEL", model)
     with pytest.raises(ConfigError, match="LIVE_AGENT_REVIEW_MODEL"):
-        reviewers.check_model_env()
+        reviewers.check_env()
 
 
 def test_no_model_env_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
-    reviewers.check_model_env()
+    reviewers.check_env()
 
 
 def test_a_foreign_name_hides_every_other_problem_of_the_file(

@@ -6,7 +6,20 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = ["claude-code", "codex", "code-review", "ai-agents", "hooks"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/khodossss/live-agent-review"
+Guide = "https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md"
 
 [project.scripts]
 live-agent-review = "live_agent_review.cli:main"

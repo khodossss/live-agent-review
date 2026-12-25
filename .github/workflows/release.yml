@@ -1,0 +1,60 @@
+name: release
+
+# A version tag publishes the package to PyPI by trusted publishing: no token is
+# stored. Runs only in the public repository, the one PyPI trusts.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'khodossss/live-agent-review'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: The tag names the version of the package
+        run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
+      - run: uv sync --locked
+      - run: uv run python tools/gate.py
+      # PyPI shows the README without the repository around it.
+      - name: Make README links absolute
+        run: |
+          raw="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME"
+          blob="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
+          sed -i -E \
+            -e "s#src=\"docs/#src=\"$raw/docs/#g" \
+            -e "s#href=\"(docs/|LICENSE)#href=\"$blob/\1#g" \
+            -e "s#\]\((docs/|LICENSE)#]($blob/\1#g" README.md
+          # PyPI shows a mermaid block as its source.
+          sed -i '/^```mermaid$/,/^```$/d' README.md
+      - run: uv build
+      - name: The wheel runs
+        run: uvx --from dist/*.whl live-agent-review --help
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+      - run: uv publish

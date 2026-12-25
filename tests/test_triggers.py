@@ -150,6 +150,58 @@ def test_rule_order_is_r1_first() -> None:
     assert triggers.due_rule([edit("a"), edit("b"), edit("c"), stop()]) == "R1"
 
 
+def test_modes_change_volume_rules_and_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", raising=False)
+    economy, thorough = triggers.MODES["economy"], triggers.MODES["thorough"]
+    five = [edit(name) for name in "abcde"]
+    assert triggers.due_rule(five, mode=economy) is None
+    assert triggers.due_rule([*five, edit("f")], mode=economy) == "R2"
+    assert triggers.due_rule([edit(), bash("pytest")], mode=economy) is None
+    assert triggers.due_rule([edit(), stop()], mode=economy) == "R1"
+    assert triggers.due_rule([fail()] * 3, mode=economy) == "R4"
+    assert triggers.due_rule([edit("a"), edit("b")], mode=thorough) == "R2"
+    assert triggers.max_reviews(economy) == 5
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "7")
+    assert triggers.max_reviews(economy) == 7  # the ceiling set by hand wins
+
+
+def test_load_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODE", raising=False)
+    config = tmp_path / "live-agent-review.toml"
+    assert triggers.load_mode(tmp_path) is triggers.BALANCED
+    config.write_text('mode = "economy"\n', encoding="utf-8")
+    assert triggers.load_mode(tmp_path).name == "economy"
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODE", "thorough")
+    assert triggers.load_mode(tmp_path).name == "thorough"
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MODE", "cheap")
+    assert triggers.load_mode(tmp_path) is triggers.BALANCED
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODE")
+    for text in ('mode = "cheap"', "mode = 1", "mode = "):
+        config.write_text(text, encoding="utf-8")
+        assert triggers.load_mode(tmp_path) is triggers.BALANCED
+
+
+def test_the_hook_starts_no_test_review_in_economy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(triggers, "spawn_review", lambda *a: started.append(a[1]))
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_MODE", raising=False)
+    store = Store(tmp_path)
+    events = [edit(), bash("pytest")]
+    write_events(store, events)
+    session = events[-1].session_id
+    config = tmp_path / "live-agent-review.toml"
+    config.write_text('mode = "economy"', encoding="utf-8")
+    triggers.maybe_start_review(store, session, events[-1])
+    assert started == []
+    config.unlink()
+    triggers.maybe_start_review(store, session, events[-1])
+    assert started == [session]
+
+
 def write_events(store: Store, events: list[Event]) -> None:
     for event in events:
         store.append_event(event)
@@ -906,3 +958,73 @@ def test_a_started_lock_is_abandoned_after_the_start_grace_if_nobody_takes_it(
     limit = lock["locked_ts"] + START_GRACE_SECONDS + STALE_GRACE_SECONDS
     assert not store.lock_is_stale("s1", lock, now=limit - 1)
     assert store.lock_is_stale("s1", lock, now=limit + 1)
+
+
+def skip_row(event: Event) -> dict[str, Any]:
+    """The row of a review that no reviewer took."""
+    return {"outcome": "skipped", "reason": "no_reviewer", "upto": event.id}
+
+
+def started_rules(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[str, str | None]]:
+    """(rule, boundary) of every review started from here on."""
+    started: list[tuple[str, str | None]] = []
+
+    def spawn(root: Path, sid: str, rid: str) -> None:
+        lock = store.read_review_lock(sid)
+        assert lock is not None
+        started.append((lock["trigger_rule"], lock["boundary"]))
+        store.release_review_lock(sid, rid)
+
+    monkeypatch.setattr(triggers, "spawn_review", spawn)
+    return started
+
+
+def test_changes_no_reviewer_took_are_reviewed_at_the_turn_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    started = started_rules(store, monkeypatch)
+    tests = bash("pytest")
+    write_events(store, [edit(), tests])
+    store.append_review("s1", skip_row(tests))
+    end = ev(EventType.TURN_FINISHED)
+    write_events(store, [end])
+    triggers.maybe_start_review(store, "s1", end)
+    assert started == [("R1", None)]
+
+
+def test_a_skip_is_not_repeated_on_every_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    started = started_rules(store, monkeypatch)
+    end = ev(EventType.TURN_FINISHED)
+    write_events(store, [edit("a.py"), edit("b.py"), edit("c.py"), end])
+    store.append_review("s1", skip_row(end))
+    prompt = ev(EventType.PROMPT_SUBMITTED)
+    write_events(store, [prompt])
+    triggers.maybe_start_review(store, "s1", prompt)
+    read = ok()
+    write_events(store, [read])
+    triggers.maybe_start_review(store, "s1", read)
+    assert started == []
+
+
+def test_a_finished_review_still_moves_the_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    started = started_rules(store, monkeypatch)
+    first, tests = edit(), bash("pytest")
+    write_events(store, [first, tests])
+    store.append_review("s1", {"outcome": "ok", "reason": None, "upto": first.id})
+    store.append_review("s1", skip_row(tests))
+    end = ev(EventType.TURN_FINISHED)
+    write_events(store, [end])
+    triggers.maybe_start_review(store, "s1", end)
+    assert started == []  # the only change was reviewed
+    write_events(store, [edit(), end2 := ev(EventType.TURN_FINISHED)])
+    triggers.maybe_start_review(store, "s1", end2)
+    assert started == [("R1", first.id)]
