@@ -12,7 +12,15 @@ from typing import Any
 import pytest
 
 from live_agent_review import cli, redact, review, reviewers, triggers
-from live_agent_review.models import Event, EventType, file_fingerprint, line_hashes
+from live_agent_review.capture import event_from_payload
+from live_agent_review.delivery import staleness
+from live_agent_review.models import (
+    Event,
+    EventType,
+    Finding,
+    file_fingerprint,
+    line_hashes,
+)
 from live_agent_review.store import START_GRACE_SECONDS, Store
 
 FAKE = """\
@@ -131,6 +139,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", raising=False)
     monkeypatch.delenv("LIVE_AGENT_REVIEW_MODEL", raising=False)
     monkeypatch.delenv("LIVE_AGENT_REVIEW_REVIEWER", raising=False)
+    # The user's own Codex and its provider have no part in the tests.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_CODEX_PROVIDER", raising=False)
     return record
 
 
@@ -280,7 +291,7 @@ def test_successful_review(
     assert schema["additionalProperties"] is False
     assert argv[7:] == [
         "--tools", "Read,Grep,Glob", "--strict-mcp-config",
-        "--permission-mode", "dontAsk", "--settings", '{"disableAllHooks": true}',
+        "--permission-mode", "dontAsk", "--settings", review.SETTINGS,
     ]  # fmt: skip
     assert call["reviewer"] == "1"
     # No git status snapshot of the review moment in the reviewer's context.
@@ -971,7 +982,7 @@ def test_debug_mode_saves_the_request_as_sent_with_secrets_masked(
     saved = saved_requests(repo) / f"{rid}.default.txt"
     assert saved.is_file()
     sent = request_text(fake)
-    assert secret in sent  # the reviewer gets the diff as it is
+    assert secret not in sent and "+KEY = " in sent
     text = saved.read_text(encoding="utf-8")
     assert secret not in text
     assert text == redact.redact(sent)
@@ -1116,7 +1127,7 @@ def master_request(
 
 MASTER_ARGV_TAIL = [
     "--tools", "Read,Grep,Glob", "--strict-mcp-config",
-    "--permission-mode", "dontAsk", "--settings", '{"disableAllHooks": true}',
+    "--permission-mode", "dontAsk", "--settings", review.SETTINGS,
 ]  # fmt: skip
 
 
@@ -1765,10 +1776,10 @@ def test_skills_also_turn_off_skill_shell_execution(repo: Path, fake: Path) -> N
     store = standard_window(repo)
     assert review.run(repo, "s1", take_lock(store, "e5")) == 0
     plain, skilled = (c["argv"] for c in all_calls(fake))
-    assert plain[-2:] == ["--settings", '{"disableAllHooks": true}']
+    assert plain[-2:] == ["--settings", review.SETTINGS]
     assert skilled[-2] == "--settings"
     assert json.loads(skilled[-1]) == {
-        "disableAllHooks": True,
+        **json.loads(review.SETTINGS),
         "disableSkillShellExecution": True,
     }
 
@@ -2432,6 +2443,66 @@ def test_lines_are_asked_for_kept_and_backed_by_line_hashes(
     assert "x = 2" not in json.dumps(kept)  # hashes, never text
 
 
+def test_lines_stay_when_the_file_changed_only_far_below_them(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    body = "".join(f"x{n} = {n}\n" for n in range(20))
+    (repo / "a.py").write_text(body, encoding="utf-8")
+    monkeypatch.setenv("FAKE_FINDINGS", json.dumps([placed_finding([2])]))
+    monkeypatch.setenv("FAKE_TOUCH", str(repo / "a.py"))  # appends a line
+    rid = take_lock(store, "e5")
+    assert review.run(repo, "s1", rid) == 0
+    (got,) = store.findings("s1")
+    assert got.lines == (2,)
+    kept = store.line_hashes("s1", rid)
+    assert staleness(got, repo, None, lambda _f, path: kept[str(path.resolve())]) == (
+        None,
+        True,
+    )
+
+
+def outside_finding(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, touched: bool
+) -> tuple[Store, Finding]:
+    """A finding about c.py, which no event of the window names."""
+    store = standard_window(repo)
+    body = "".join(f"z{n} = {n}\n" for n in range(20))
+    (repo / "c.py").write_text(body, encoding="utf-8")
+    os.utime(repo / "c.py", (time.time() - 60, time.time() - 60))
+    found = {**placed_finding([2]), "file": "c.py"}
+    monkeypatch.setenv("FAKE_FINDINGS", json.dumps([found]))
+    if touched:
+        monkeypatch.setenv("FAKE_TOUCH", str(repo / "c.py"))
+    assert review.run(repo, "s1", take_lock(store, "e5")) == 0
+    (got,) = store.findings("s1")
+    return store, got
+
+
+@pytest.mark.parametrize("touched", [True, False])
+def test_a_finding_outside_the_window_is_live_until_its_place_changes(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, touched: bool
+) -> None:
+    """The worker's script changed the file while the review ran (smoke of
+    0.2.0): the defect was there, and the finding was dropped as outdated."""
+    store, got = outside_finding(repo, monkeypatch, touched)
+    assert got.changed_during_review is touched
+    assert got.lines == (2,)
+    kept = store.line_hashes("s1", got.id)
+
+    def judged() -> tuple[str | None, bool]:
+        return staleness(got, repo, None, lambda _f, p: kept[str(p.resolve())])
+
+    assert judged() == (None, False)
+    text = (repo / "c.py").read_text(encoding="utf-8")
+    (repo / "c.py").write_text(text + "more = 1\n", encoding="utf-8")
+    assert judged() == (None, True)
+    (repo / "c.py").write_text(text.replace("z1 = 1", "z1 = 5"), encoding="utf-8")
+    assert judged() == ("place", True)
+    (repo / "c.py").unlink()
+    assert judged()[0] == "file"
+
+
 def test_lines_are_dropped_when_the_file_changed_during_the_call(
     repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2468,3 +2539,328 @@ def test_codex_is_made_to_give_lines(
     assert item["properties"]["lines"]["items"] == {"type": "integer"}
     assert "Give them" in request_text(fake)
     assert [f.lines for f in store.findings("s1")] == [(1,)]
+
+
+# -- what became of a call, and the cap ----------------------------------------
+
+
+def use_codex(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "codex")
+    monkeypatch.setenv(
+        "LIVE_AGENT_REVIEW_CODEX", os.environ["LIVE_AGENT_REVIEW_CLAUDE"]
+    )
+
+
+def never_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows while a killed process still holds its working directory."""
+
+    def busy(path: Any, *_: Any, **__: Any) -> None:
+        raise PermissionError(13, "in use", str(path))
+
+    monkeypatch.setattr(shutil, "rmtree", busy)
+    real_sleep = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda _: real_sleep(0.001))
+
+
+@pytest.mark.parametrize(
+    ("mode", "outcome", "reason", "state"),
+    [
+        ("sleep", "failed", "timeout", "killed"),
+        ("exit", "failed", "exit_code", "finished"),
+        ("ok", "ok", None, "finished"),
+    ],
+)
+def test_a_failed_cleanup_never_replaces_the_result(
+    repo: Path,
+    fake: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    outcome: str,
+    reason: str | None,
+    state: str,
+) -> None:
+    store = standard_window(repo)
+    use_codex(monkeypatch)
+    never_removed(monkeypatch)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "4" if reason else "60")
+    review.run(repo, "s1", take_lock(store, "e5"))
+    row = last_row(store)
+    assert (row["outcome"], row["reason"], row["call"]) == (outcome, reason, state)
+    assert row["model_called"] is True and row["cleanup_error"] == "PermissionError"
+
+
+@pytest.mark.parametrize("mode", ["sleep", "exit", "badjson"])
+def test_the_cap_holds_when_calls_fail(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    store = standard_window(repo)
+    use_codex(monkeypatch)
+    never_removed(monkeypatch)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "4")
+    monkeypatch.setattr(
+        triggers, "spawn_review", lambda root, sid, rid: review.run(root, sid, rid)
+    )
+    for n in range(6, 9):
+        journal(store, edit_event(10 * n, repo / "a.py"))
+        end = ev(n, EventType.TURN_FINISHED, prompt_id="turn")
+        journal(store, end)
+        triggers.maybe_start_review(store, "s1", end)
+    assert len(all_calls(fake)) == 1
+    assert [r["model_called"] for r in store.reviews("s1")] == [True]
+
+
+def test_the_cap_holds_for_events_at_the_same_time(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = standard_window(repo)
+    use_codex(monkeypatch)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
+    monkeypatch.setattr(
+        triggers, "spawn_review", lambda root, sid, rid: review.run(root, sid, rid)
+    )
+    ends = [ev(n, EventType.TURN_FINISHED, prompt_id="turn") for n in range(6, 12)]
+    journal(store, *ends)
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(lambda e: triggers.maybe_start_review(store, "s1", e), ends))
+    assert len(all_calls(fake)) == 1
+
+
+def test_a_review_that_dies_during_a_call_counts(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+
+    def die(*_: Any) -> None:
+        raise SystemExit(9)
+
+    monkeypatch.setattr(review, "_invoke", die)
+    monkeypatch.setattr(review, "_release_own_lock", lambda *_: False)
+    with pytest.raises(SystemExit):
+        review.run(repo, "s1", take_lock(store, "e5", turn="turn"))
+    lock = store.read_review_lock("s1")
+    assert lock is not None and lock["calling"] == "default"
+    monkeypatch.setattr(Store, "lock_is_stale", lambda *_: True)
+    assert store.reclaim_stale_lock("s1")
+    row = last_row(store)
+    assert (row["reason"], row["model_called"]) == ("stale_lock", True)
+    assert triggers.calls_in_turn(store.reviews("s1"), "turn") == 1
+
+
+def test_a_program_that_does_not_start_is_no_call(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "codex")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CODEX", str(repo / "no-such-codex.exe"))
+    review.run(repo, "s1", take_lock(store, "e5"))
+    row = last_row(store)
+    assert (row["reason"], row["call"]) == ("no_codex", "not_started")
+    assert row["model_called"] is False
+
+
+def test_an_uncertain_provider_stops_the_review_before_the_call(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    use_codex(monkeypatch)
+    home = repo.parent / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text('model_provider = "gone"', encoding="utf-8")
+    review.run(repo, "s1", take_lock(store, "e5"))
+    row = last_row(store)
+    assert (row["reason"], row["model_called"]) == ("config", False)
+    assert all_calls(fake) == []
+    log = (repo / ".live-agent-review" / review.ERROR_LOG).read_text(encoding="utf-8")
+    assert "'gone' is not defined" in log
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_no_known_secret_leaves_in_a_request(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, client: str
+) -> None:
+    """Both reviewers get one and the same request; every way into it is tried, from
+    the input of the hook to the text on the stdin of the reviewer."""
+    secret = "sk-ant-api03-" + "A1b2C3d4E5f6G7h8I9j0" * 3
+    monkeypatch.setenv(reviewers.HARNESS_ENV, client)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CODEX", sys.executable)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CLAUDE", sys.executable)
+    sent: list[str] = []
+
+    def ask(binary: str, reviewer: Any, dirs: Any, request: str, *_: Any) -> list[Any]:
+        sent.append(request)
+        return [
+            {
+                "severity": "high",
+                "category": "code",
+                "message": f"{secret} is written into the code",
+                "evidence": secret,
+                "evidence_event_ids": [],
+                "file": "a.py",
+                "lines": [1],
+            }
+        ]
+
+    monkeypatch.setattr(review, "_ask", ask)
+    (repo / "a.py").write_text(f'KEY = "{secret}"\nx = 2\n', encoding="utf-8")
+    (repo / "new.py").write_text(f"# {secret}\ny = 1\n", encoding="utf-8")
+    shared = {"session_id": "s1", "cwd": str(repo)}
+    events: list[dict[str, Any]] = [
+        {"hook_event_name": "UserPromptSubmit", "prompt": f"use {secret}"},
+        *(
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(repo / name), "content": secret},
+                "tool_response": secret,
+            }
+            for name in ("a.py", "new.py")
+        ),
+        {
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_input": {"command": f"curl -d {secret} x.test"},
+            "error": f"Exit code 1\nrefused {secret}",
+        },
+    ]
+    store = Store(repo)
+    for payload in events:
+        event = event_from_payload({**shared, **payload})
+        assert event is not None
+        store.append_event(event)
+    debug_on(repo)
+    assert review.run(repo, "s1") == 0
+    # The second request also holds what was reported.
+    (repo / "a.py").write_text(f'KEY = "{secret}"\nx = 3\n', encoding="utf-8")
+    store.append_event(edit_event(9, repo / "a.py"))
+    assert review.run(repo, "s1") == 0
+    assert len(sent) == 2 and "is written into the code" in sent[1]
+    for request in sent:
+        assert secret not in request and "[redacted:token]" in request
+    assert "+x = 2" in sent[0] and "+y = 1" in sent[0]
+    records = [p for p in store.root.rglob("*") if p.is_file()]
+    assert len(records) > 4
+    assert not [p.name for p in records if secret.encode() in p.read_bytes()]
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_secret_above_the_change_does_not_leave_in_the_hunk_header(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, client: str
+) -> None:
+    """Git writes a line of the file that is not in the hunk after its second `@@`."""
+    files = {
+        "settings.py": ('API_KEY = "sk-proj-', 'A1b2C3d4E5f6G7h8I9j0"'),
+        "app.yaml": ("password: ", "made-up-yaml-81"),
+        "deploy.sh": ("DB_PASSWORD=", "made-up-shell-82"),
+        "long.js": ('const client = connect({ name: "app", password: "', "x9-" * 30),
+    }
+    for name, (start, secret) in files.items():
+        text = f"{start}{secret}\n  a\n  b\n  c\n  d\n  e = 1\n"
+        (repo / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "files", date="2020-01-02T00:00:00")
+    monkeypatch.setenv(reviewers.HARNESS_ENV, client)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CODEX", sys.executable)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CLAUDE", sys.executable)
+    sent: list[str] = []
+
+    def ask(binary: str, reviewer: Any, dirs: Any, request: str, *_: Any) -> list[Any]:
+        sent.append(request)
+        return []
+
+    monkeypatch.setattr(review, "_ask", ask)
+    store = Store(repo)
+    debug_on(repo)
+    for n, name in enumerate(files):
+        path = repo / name
+        text = path.read_text(encoding="utf-8").replace("e = 1", "e = 2")
+        path.write_text(text, encoding="utf-8")
+        store.append_event(edit_event(n, path))
+    raw = git(repo, "diff", "HEAD")
+    assert "made-up-yaml-81" in raw and "x9-x9-" in raw  # Git does repeat them
+    assert review.run(repo, "s1") == 0
+    assert len(sent) == 1 and sent[0].count("+  e = 2") == len(files)
+    assert sent[0].splitlines().count("@@ -3,4 +3,4 @@") == len(files)
+    kept = [p.read_text("utf-8") for p in store.root.rglob("*") if p.is_file()]
+    assert any("+  e = 2" in text for text in kept)  # the debug copy of the request
+    for _, secret in files.values():
+        part = secret[:12]
+        assert part not in sent[0] and not [text for text in kept if part in text]
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_lines_like_a_file_header_and_the_end_of_a_key_are_masked_in_a_request(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, client: str
+) -> None:
+    """A removed `-- a/x` reads `--- a/x` in a diff, and a hunk can begin in a key."""
+    body = "q7Zt2LmX9vKp4RsW1yBn6HdJ3cFg8TaU5eQo0iVx" * 2
+    old, new = "-- a/x password='made-up-83'", "++ b/x password='made-up-84'"
+    key = f"-----BEGIN PRIVATE KEY-----\n{body}\n{body}\n{body}\nmadeUpTail71=="
+    text = f"{key}\n-----END PRIVATE KEY-----\n{old}\nselect 1;\n"
+    path = repo / "query.sql"
+    path.write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "files", date="2020-01-02T00:00:00")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    monkeypatch.setenv(reviewers.HARNESS_ENV, client)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CODEX", sys.executable)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CLAUDE", sys.executable)
+    sent: list[str] = []
+
+    def ask(binary: str, reviewer: Any, dirs: Any, request: str, *_: Any) -> list[Any]:
+        sent.append(request)
+        return [
+            {
+                "severity": "high",
+                "category": "code",
+                "message": "a password in a comment",
+                "evidence": "query.sql:7",
+                "evidence_event_ids": [],
+                "file": "query.sql",
+                "lines": [7],
+            }
+        ]
+
+    monkeypatch.setattr(review, "_ask", ask)
+    store = Store(repo)
+    debug_on(repo)
+    store.append_event(edit_event(1, path))
+    assert review.run(repo, "s1") == 0
+    lines = sent[0].splitlines()
+    at = lines.index("@@ -4,5 +4,5 @@")
+    assert lines[at - 2 : at + 8] == [
+        "--- a/query.sql",
+        "+++ b/query.sql",
+        "@@ -4,5 +4,5 @@",
+        " [redacted:private-key]",
+        " [redacted:private-key]",
+        " -----END PRIVATE KEY-----",
+        "--- a/x password='[redacted:secret]'",
+        "+++ b/x password='[redacted:secret]'",
+        " select 1;",
+        "",
+    ]
+    (finding,) = store.findings("s1")
+    assert finding.lines == (7,)  # the line in the file, counted from the header
+    kept = [p.read_text("utf-8") for p in store.root.rglob("*") if p.is_file()]
+    assert any("+++ b/x" in text for text in kept)  # the debug copy of the request
+    for secret in ("made-up-8", "madeUpTail71", body[:20]):
+        assert secret not in sent[0] and not [text for text in kept if secret in text]
+
+
+def test_the_reviewer_is_kept_from_files_with_a_secret_name() -> None:
+    denied = json.loads(review.SETTINGS)["permissions"]["deny"]
+    assert "Read(//**/.env)" in denied and "Read(//**/*.pem)" in denied
+
+
+def test_a_failed_claude_says_why(repo: Path) -> None:
+    info: dict[str, Any] = {}
+    answer = {"is_error": True, "result": "Invalid API key"}
+    with pytest.raises(review._ReviewFailedError):
+        review._read_answer(1, json.dumps(answer), "", info)
+    assert info["detail"] == "Invalid API key"
+    assert review._error_text("no json") is None

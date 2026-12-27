@@ -1,0 +1,20 @@
+{
+  "name": "live-agent-review",
+  "interface": {
+    "displayName": "Live Agent Review"
+  },
+  "plugins": [
+    {
+      "name": "live-agent-review",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

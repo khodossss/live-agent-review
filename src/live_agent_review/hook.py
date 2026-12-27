@@ -21,17 +21,23 @@ One synchronous call per event does three things, in this order:
    `live-agent-review review` as a detached process, never waiting for it (the
    decision reads the review lock and `reviews.jsonl` first and the journal only
    when no review is running; see `triggers`);
+   At the end of a turn in a session nobody attends the hook then waits for the
+   running review, within the limit its command names (`wait`, see `turn_end`);
 3. deliver: let `delivery` settle earlier printings by the session file the
    payload names (`transcript_path`: was the output shown or dropped by the
    harness?), then ask which stored findings belong to this boundary, claim
    them and print the harness output (stdout JSON, `additionalContext` of this
    hook event) when some are to be shown. Only a finished tool call and a turn
-   end that was not already held are boundaries (see `delivery`); a prompt
-   prints nothing.
+   end that was not already held (or that `turn_end` lets hold again) are
+   boundaries (see `delivery`); a prompt prints nothing, except for Codex a
+   line for the user when no review can run because the provider of the session
+   is not certain (`_codex_warning`). A call that has nothing for the agent may
+   tell the user, once per reason, that the last review failed (`notices`).
 
 Invariants:
 - the hook never breaks or slows the worker: any failure ends in exit code 0
-  with empty stderr, and the call returns in well under a second; stdout holds
+  with empty stderr, and the call returns in well under a second, but for the
+  bounded wait of `turn_end`, where no person is delayed; stdout holds
   one JSON object only when delivery printed it, and nothing on a failure
   before that point;
   one `try/except Exception` wraps the whole body, so steps added later are
@@ -43,13 +49,17 @@ Invariants:
   known from `CLAUDE_PROJECT_DIR` or, once the input parsed, from its `cwd`;
   input that does not parse, with no `CLAUDE_PROJECT_DIR`, leaves no trace;
 - a slow call is not lost silently either: when the work inside the process
-  took `SLOW_HOOK_SECONDS` or more, one line (time, event name, tool or `-`,
-  `total=<s>s`, `snapshot=<s>s`) is appended to `<root>/.live-agent-review/
-  hook-slow.log`, guarded and silent like the error line; no part of the input
-  goes there. A process the harness kills on its timeout writes nothing: the
-  lines show how near the calls come to that limit, not the killed ones;
+  took `SLOW_HOOK_SECONDS` or more, the wait of `turn_end` left out, one line
+  (time, event name, tool or `-`, `total=<s>s`, `snapshot=<s>s`) is appended to
+  `<root>/.live-agent-review/hook-slow.log`, guarded and silent like the error
+  line; no part of the input goes there. A process the harness kills on its
+  timeout writes nothing: the lines show how near the calls come to that limit,
+  not the killed ones;
 - inside a reviewer session the hook does nothing (`REVIEWER_ENV` is set), so a
   Claude Code reviewer cannot review itself recursively;
+- as the plugin's hook (`as_plugin`) it works at the top of the git working copy,
+  and does nothing outside of one or beside living hooks of `install` (see
+  `plugin`);
 - imports stay light: process start-up is part of the hook's call time.
 
 Edge of observation: a tool call denied by permissions is shown by the harness
@@ -66,7 +76,17 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from live_agent_review import capture, delivery, models, redact, triggers, worktree
+from live_agent_review import (
+    capture,
+    delivery,
+    models,
+    notices,
+    plugin,
+    redact,
+    triggers,
+    turn_end,
+    worktree,
+)
 from live_agent_review.store import STORE_DIR, Store, append_bytes
 
 REVIEWER_ENV = models.REVIEWER_ENV
@@ -212,22 +232,75 @@ def _codex_input(payload: dict[str, Any]) -> None:
             payload["tool_input"] = {"command": raw["command"]}
 
 
-def run(stdin: TextIO, stdout: TextIO, *, codex: bool = False) -> int:
+def _remember_worker(store: Store, session_id: str, payload: dict[str, Any]) -> None:
+    """Which model and provider this session of Codex uses, for the reviewer (see
+    `codex_provider`). Once per turn, because it asks the system about the parent:
+    at the prompt, or at the first event seen of a turn, when the plugin was turned
+    on in the middle of it."""
+    from live_agent_review import codex, codex_provider
+
+    folder = store.session_dir(session_id)
+    if payload.get("hook_event_name") == "UserPromptSubmit" or (
+        not codex_provider.remembers(folder, payload.get("turn_id"))
+    ):
+        worker = codex.worker_info(payload)
+        codex_provider.remember(folder, worker)
+        codex_provider.pin(folder, worker)
+
+
+def _codex_warning(store: Store, session_id: str) -> str | None:
+    """Why this session of Codex gets no review, when that is about its provider.
+    Said at a prompt, once: the start of the session cannot know all of it yet."""
+    from live_agent_review import codex, codex_provider, reviewers
+
+    if os.environ.get(codex.HARNESS_ENV) != "codex":
+        return None
+    folder = store.session_dir(session_id)
+    try:
+        worker = codex_provider.recall(folder)
+        codex_provider.resolve_session(folder, worker or {}, starting=True)
+    except reviewers.ConfigError as exc:
+        reason = notices.brief(exc)
+        if notices.first_time(folder, reason):
+            return f"Live Agent Review: no reviews will run: {reason}"
+    return None
+
+
+def run(
+    stdin: TextIO,
+    stdout: TextIO,
+    *,
+    codex: bool = False,
+    as_plugin: bool = False,
+    wait: float | None = None,
+) -> int:
     started = time.perf_counter()
     root: Path | None = None
     event_name: str | None = None
     tool: str | None = None
     snapshot_seconds = 0.0
+    waited = 0.0
     try:
         if os.environ.get(REVIEWER_ENV):
             return 0
         _utf8(stdin)
         _utf8(stdout)
         project = os.environ.get(PROJECT_DIR_ENV)
-        root = Path(project) if project else None
+        if not as_plugin:
+            root = Path(project) if project else None
         payload = json.loads(stdin.read())
         if not isinstance(payload, dict):
             raise ValueError("hook input is not a JSON object")
+        if as_plugin:
+            start = plugin.start_dir(payload.get("cwd"), codex=codex)
+            root = plugin.active_root(start, codex=codex)
+            if root is None:
+                return 0
+            if codex:
+                from live_agent_review import codex as codex_harness
+
+                codex_harness.prepare_reviewer()
+            plugin.keep_out_of_git(root)
         name = payload.get("hook_event_name")
         event_name = name if isinstance(name, str) else None
         if codex:
@@ -239,8 +312,11 @@ def run(stdin: TextIO, stdout: TextIO, *, codex: bool = False) -> int:
             event.data["outcome_unknown"] = True
         named_tool = event.data.get("tool")
         tool = named_tool if isinstance(named_tool, str) else None
-        root = _repo_root(payload)
+        if root is None or not as_plugin:
+            root = _repo_root(payload)
         store = Store(root)
+        if codex:
+            _remember_worker(store, event.session_id, payload)
         snapshot_start = time.perf_counter()
         try:
             _snapshot(store, root, payload, event)
@@ -250,19 +326,41 @@ def run(stdin: TextIO, stdout: TextIO, *, codex: bool = False) -> int:
         store.append_event(event)
         # Next steps go here, in this order, each inside this one guard:
         #   1. trigger: decide whether a review is due and start it;
-        triggers.maybe_start_review(store, event.session_id, event)
+        named = payload.get("transcript_path")
+        transcript = Path(named) if isinstance(named, str) and named else None
+        ending: turn_end.Wait | None = None
+        if (
+            wait is not None
+            and event_name == "Stop"
+            and not os.environ.get(delivery.NO_DELIVERY_ENV)
+            and turn_end.unattended(transcript, codex)
+        ):
+            ending = turn_end.wait(store, event, wait, started)
+            waited = ending.waited
+            if ending.error is not None:
+                _log_failure(root, event_name, ending.error)
+        elif not turn_end.spent(store, event):
+            triggers.maybe_start_review(store, event.session_id, event)
         #   2. deliver: judge and claim the findings of this boundary and print
         #      the harness output (see `delivery`).
-        transcript = payload.get("transcript_path")
         output = delivery.deliver(
             store,
             root,
             event,
             event_name or "",
-            Path(transcript) if isinstance(transcript, str) and transcript else None,
+            transcript,
+            again=ending is not None and ending.boundary,
         )
+        if ending is not None:
+            turn_end.record(store, event, ending, held=output is not None)
+        if codex and event.type is models.EventType.PROMPT_SUBMITTED and output is None:
+            warning = _codex_warning(store, event.session_id)
+            output = {"systemMessage": warning} if warning else None
+        if output is None:
+            failed = notices.failure(store, event)
+            output = {"systemMessage": failed} if failed else None
         if output is not None:
-            if codex and event_name == "Stop":
+            if codex and event_name == "Stop" and "hookSpecificOutput" in output:
                 output = {
                     "decision": "block",
                     "reason": output["hookSpecificOutput"]["additionalContext"],
@@ -275,5 +373,9 @@ def run(stdin: TextIO, stdout: TextIO, *, codex: bool = False) -> int:
         return 0
     finally:
         _log_slow(
-            root, event_name, tool, time.perf_counter() - started, snapshot_seconds
+            root,
+            event_name,
+            tool,
+            time.perf_counter() - started - waited,
+            snapshot_seconds,
         )

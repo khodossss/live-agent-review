@@ -1,6 +1,6 @@
 [project]
 name = "live-agent-review"
-version = "0.1.0"
+version = "0.2.0"
 description = "Live reviewer for coding agents: a second agent reviews code and process while the worker is still running."
 readme = "README.md"
 license = "MIT"
@@ -46,7 +46,7 @@ select = ["E", "F", "B", "I", "N", "UP", "RUF"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests", "tools"]
+files = ["src", "scripts", "tests", "tools"]
 # Staged files go to mypy by name (pre-commit); without this a batch holding
 # only tests finds the installed, un-typed copy of the package instead of src,
 # and a test of a tools/ script (imported by module name, see tests/conftest.py)

@@ -67,7 +67,7 @@ def from_codex(stdout: str) -> dict[str, int] | None:
     return None
 
 
-def _line(rows: Sequence[Row]) -> str:
+def line(rows: Sequence[Row]) -> str:
     """One line about the calls in `rows`."""
     used = [r["usage"] for r in rows if isinstance(r.get("usage"), dict)]
     prices = [
@@ -96,7 +96,7 @@ def _line(rows: Sequence[Row]) -> str:
 def _groups(calls: Sequence[Row], key: str) -> list[str]:
     names = sorted({str(r.get(key)) for r in calls})
     return [
-        f"  {name}: {_line([r for r in calls if str(r.get(key)) == name])}"
+        f"  {name}: {line([r for r in calls if str(r.get(key)) == name])}"
         for name in names
     ]
 
@@ -109,10 +109,10 @@ def report(sessions: Sequence[tuple[str, Sequence[Row]]], details: bool) -> list
     for name, rows in sessions:
         calls = [r for r in rows if counts_against_cap(r)]
         total += calls
-        lines.append(f"{name}: {_line(calls)}")
+        lines.append(f"{name}: {line(calls)}")
         if details and calls:
             lines += ["by trigger:", *_groups(calls, "trigger_rule")]
             lines += ["by reviewer:", *_groups(calls, "reviewer")]
     if len(sessions) > 1:
-        lines.append(f"total: {_line(total)}")
+        lines.append(f"total: {line(total)}")
     return lines

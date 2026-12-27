@@ -58,6 +58,13 @@ started: `sessions/<session_id>/requests/<review_id>.<reviewer>.txt`, the text
 sent, passed through `redact.redact`, in the store that git excludes from
 commits. A failed save is logged and does not stop the review.
 
+What of the request is masked: prompts, commands and errors by `redact.redact` when
+they were recorded, findings when they were stored, the diff by `redact.redact_diff`
+as it is built (`_copy_diff`). As they are go the names of files and the text of the
+reviewer's own file. What a Claude Code reviewer opens itself is not masked by
+anyone; it is only kept from files with a secret name (`SETTINGS`). A Codex reviewer
+has no shell; Codex itself leaves it a few tools, such as opening an image file.
+
 The diff is built here, not by the reviewer (it has no shell). Its files are
 those of the window's code changes: edits by tool and the files the snapshots of
 the working copy found after shell calls (`changed_files`, see `worktree`).
@@ -103,19 +110,23 @@ review never outlives its lock's deadline.
 
 Fingerprints (`models.file_fingerprint`) of the window's files are taken when
 the request is built, not when the answer comes. A finding about a file gets
-that fingerprint as `revision`; for a file that was not in the window, the
-current fingerprint only if the file is no newer than the process start,
-else None. `revision=None` on a finding about code means "cannot vouch": stale.
+that fingerprint as `revision`. A file that was not in the window is
+fingerprinted when the finding is stored: the reviewer read it during its call,
+and only a change after that makes the finding stale. If the file is newer than
+the process start, the reviewer may have read either state; the finding says so
+(`Finding.changed_during_review`) and delivery tells the worker to check, since
+to drop it would lose a defect that is still there. `revision=None` (no readable
+file) on a finding about code means "cannot vouch": stale.
 
 With the fingerprints, the hashes of the lines of the same files
 (`models.line_hashes`) are kept in the store (`Store.save_line_hashes`, one
 file per review; a failed save is logged and leaves delivery to the whole-file
-judgement). The reviewer's `lines` name places in the file it read; they are
-kept on the finding (`Finding.lines`) only when the file still has the
-review's fingerprint when the findings are stored and its line hashes were
-kept: else the reviewer may have read a later state than the hashes describe,
-and the lines are dropped (delivery then judges the whole file). Lines that are
-not a list of integers are dropped, not the finding.
+judgement); those of a file outside the window under the finding's id. The
+reviewer's `lines` name places in the file it read; they are kept on the finding
+(`Finding.lines`) only when they mean the same place in the hashed state: the
+file has not changed since, or only below the place and its margin
+(`_same_down_to`). Else the lines are dropped and delivery judges the whole
+file. Lines that are not a list of integers are dropped, not the finding.
 
 `reviews.jsonl` row (one per reviewer call, appended when the call ends; a
 review that made no call writes one row with `reviewer: null`: `skipped` with
@@ -129,20 +140,28 @@ one review, with `fingerprints`, `copies` and `diff_cut`), reviewer (the
 reviewer's name or None), process_started,
 findings_ready (None unless the findings were stored), finished, events_during
 (events journalled after `upto` until then), outcome (`ok`|`failed`|`skipped`),
-reason (None, `empty`, `no_reviewer`, `cap`, `config`, `no_claude`, `timeout`,
-`exit_code`, `invalid_output`, `error:<type>`), model_called (True from the
-moment claude is started: it is what `triggers.counts_against_cap` counts, so
-the cap counts calls), findings (accepted), below_threshold (dropped by
-`min_severity`), rejected, fingerprints (absolute path -> fingerprint or None;
-taken once, when the request is built), copies (one element per working copy
-of the window, in the order of the diff: `top` its absolute path, `base` the
-base commit of its diff or None, `head` its HEAD when the request was built or
-None; an empty list when there are none: with the files of each copy (the keys
-of `fingerprints`) it rebuilds the diff the reviewers saw, except uncommitted
-changes and the cut at `MAX_DIFF_CHARS`), diff_cut (True when the diff was cut
-at `MAX_DIFF_CHARS`; a new file read in part always runs past that mark, so it
-is the only cut), request_saved (True when debug mode kept this call's
-request), binary, model, exit_code, permission_denials, cost_usd, usage
+detail (of a `config` failure and of a failed `claude`, in words, masked),
+reason (None, `empty`, `no_reviewer`, `cap`, `config`, `no_claude`/`no_codex` (the
+program did not start), `temp_dir`, `timeout`, `exit_code`, `io_error`,
+`invalid_output`, `error:<type>`), call (what became of the reviewer's process:
+None, `not_started`, `started`, `finished`, `killed` at the timeout), model_called
+(True for every call but one that is `not_started`: the request may have been sent,
+and that is what `triggers.counts_against_cap` counts, so an unknown result is
+never a free retry; the lock carries the same mark for a process that dies,
+`Store.mark_call`), cleanup_error (the type, when the temporary directory of a
+Codex call could not be removed; it changes nothing else), provider (of a Codex
+reviewer), model_note (why the model of the agent file is not used), findings
+(accepted), below_threshold (dropped by `min_severity`), rejected, fingerprints
+(absolute path -> fingerprint or None; taken once, when the request is built),
+copies (one element per working copy of the window, in the order of the diff:
+`top` its absolute path, `base` the base commit of its diff or None, `head` its
+HEAD when the request was built or None; an empty list when there are none: with
+the files of each copy (the keys of `fingerprints`) it rebuilds the diff the
+reviewers saw, except uncommitted changes and the cut at `MAX_DIFF_CHARS`),
+diff_cut (True when the diff was cut at `MAX_DIFF_CHARS`; a new file read in part
+always runs past that mark, so it is the only cut), request_saved (True when
+debug mode kept this call's request), binary, model, exit_code,
+permission_denials, cost_usd, usage
 (tokens of the call, see `usage`; None when not known), and
 `subtype`/`stderr_tail` when they explain a failure. No request text, no diff.
 Each stored finding carries the review's `review_id`, the time it was stored
@@ -173,8 +192,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from live_agent_review import redact, reviewers, triggers, usage
-from live_agent_review.capture import is_secret_file
+from live_agent_review import (
+    codex_provider,
+    notices,
+    redact,
+    reviewers,
+    triggers,
+    usage,
+)
+from live_agent_review.capture import SECRET_FILE_PATTERNS, is_secret_file
+from live_agent_review.codex_provider import Route
+from live_agent_review.delivery import PLACE_MARGIN
 from live_agent_review.models import (
     REVIEWER_ENV,
     Category,
@@ -183,10 +211,10 @@ from live_agent_review.models import (
     Finding,
     Severity,
     clean_lines,
-    file_fingerprint,
     file_snapshot,
+    line_hashes,
 )
-from live_agent_review.reviewers import Reviewer
+from live_agent_review.reviewers import ModelChoice, Reviewer
 from live_agent_review.store import (
     STORE_DIR,
     Store,
@@ -203,6 +231,7 @@ PROMPT_CHARS = 4_000
 # Reported findings the reviewer is told not to repeat.
 RECENT_FINDINGS = 20
 STDERR_TAIL_CHARS = 500
+ERROR_TEXT_CHARS = 200
 GIT_TIMEOUT_SECONDS = 60
 # Machine-written files: their lines say nothing a reviewer can judge, and a
 # few thousand of them would take the room of the code in the diff.
@@ -234,9 +263,18 @@ CLAUDE_ENV = "LIVE_AGENT_REVIEW_CLAUDE"
 # at the review, not at the start of the worker's session, and a reviewer took
 # files the worker had just made for files that were there before.
 NO_GIT_STATUS_ENV = "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"
+# What is left out of the diff by its name is not to be opened by the reviewer
+# either, anywhere on the disk (`//`). Claude Code applies such rules to Grep and Glob
+# too, as far as it can.
+_NO_SECRET_FILES = {"deny": [f"Read(//**/{name})" for name in SECRET_FILE_PATTERNS]}
+SETTINGS = json.dumps({"disableAllHooks": True, "permissions": _NO_SECRET_FILES})
 # With skills: their `!` command lines would need a shell the reviewer must not have.
 SKILL_SETTINGS = json.dumps(
-    {"disableAllHooks": True, "disableSkillShellExecution": True}
+    {
+        "disableAllHooks": True,
+        "disableSkillShellExecution": True,
+        "permissions": _NO_SECRET_FILES,
+    }
 )
 ERROR_LOG = "review-errors.log"
 
@@ -302,7 +340,9 @@ whole, or a process finding).
 - severity: info (a remark), warning (likely problem), high (will break or \
 miss the task), critical (data loss, security, or the task is contradicted).
 - category: code (about files) or process (about how the worker proceeds).
-- Never quote secret values; name the file and line instead.
+- Never quote secret values; name the file and line instead. [redacted:...] in the \
+request stands for a value hidden from you, the file holds the real one: do not \
+report the mark itself. A secret written into code is worth a finding.
 - Do not repeat what is listed under 'Already reported'.
 - Nothing worth saying: return an empty list. That is a good answer.
 - Write messages in the language of the user's requests."""
@@ -317,6 +357,11 @@ class _ReviewFailedError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class _NotStartedError(_ReviewFailedError):
+    """The reviewer's program never ran, so no request left this machine. Any other
+    failure of a call leaves that open, and the call counts against the cap."""
 
 
 class _Deadline:
@@ -425,7 +470,8 @@ def _batches(rels: list[str]) -> list[list[str]]:
 def _copy_diff(
     top: Path, files: list[Path], first_ts: float, budget: int, deadline: _Deadline
 ) -> tuple[str, str | None]:
-    """(the diff of `files` in the working copy `top`, its base commit or None)."""
+    """(the diff of `files` in the working copy `top`, its base commit or None).
+    Recognised secrets are masked here, the one place code enters a request."""
     all_rels = [file.relative_to(top).as_posix() for file in files]
     rels = [r for r in all_rels if r.rsplit("/", 1)[-1] not in GENERATED_FILES]
     generated = [r for r in all_rels if r not in rels]
@@ -464,7 +510,7 @@ def _copy_diff(
         if (top / rel).is_file():
             parts.append(_new_file_diff(top / rel, rel, budget))
     block = _generated_block(top, generated, base, deadline)
-    return "".join(parts) + block, base or None
+    return redact.redact_diff("".join(parts)) + block, base or None
 
 
 def _line_count(path: Path) -> int | None:
@@ -638,10 +684,20 @@ def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _invoke(
-    argv: list[str], request: str, cwd: Path, timeout: float
+    argv: list[str],
+    request: str,
+    cwd: Path,
+    timeout: float,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[int | None, str, str]:
-    """(exit code, stdout, stderr); the code is None when the timeout hit."""
-    env = {**os.environ, REVIEWER_ENV: "1", NO_GIT_STATUS_ENV: "1"}
+    """(exit code, stdout, stderr); the code is None when the timeout hit. An
+    `OSError` means that the program did not start, and nothing else."""
+    env = {
+        **os.environ,
+        REVIEWER_ENV: "1",
+        NO_GIT_STATUS_ENV: "1",
+        **(extra_env or {}),
+    }
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
@@ -665,6 +721,9 @@ def _invoke(
         except subprocess.TimeoutExpired:
             out, err = b"", b""
         return None, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    except OSError as exc:  # it did start: not to be taken for a missing program
+        _kill_tree(proc)
+        raise _ReviewFailedError("io_error") from exc
     return (
         proc.returncode,
         out.decode("utf-8", "replace"),
@@ -696,23 +755,126 @@ def reviewer_argv(
         "--permission-mode",
         "dontAsk",
         "--settings",
-        SKILL_SETTINGS if reviewer.skills else '{"disableAllHooks": true}',
+        SKILL_SETTINGS if reviewer.skills else SETTINGS,
     ]
 
 
 def _harness() -> str:
-    name = os.environ.get("LIVE_AGENT_REVIEW_REVIEWER_HARNESS", "claude")
+    name = os.environ.get(reviewers.HARNESS_ENV, "claude")
     if name not in ("claude", "codex"):
-        raise reviewers.ConfigError(
-            "LIVE_AGENT_REVIEW_REVIEWER_HARNESS must be claude or codex"
-        )
+        raise reviewers.ConfigError(f"{reviewers.HARNESS_ENV} must be claude or codex")
     return name
+
+
+def reviewer_route(
+    worker: dict[str, Any] | None = None,
+    *,
+    starting: bool = False,
+    session: Path | None = None,
+) -> Route | None:
+    """Where a Codex reviewer sends its requests (`codex_provider`); None for
+    Claude Code, which reads its own settings. `session`: the folder of the
+    worker's session, whose address must still hold. Raises `ConfigError`."""
+    if _harness() != "codex":
+        return None
+    if worker is not None and session is not None:
+        return codex_provider.resolve_session(session, worker, starting=starting)
+    return codex_provider.resolve(worker, starting=starting)
+
+
+def _worker(store: Store, session_id: str) -> dict[str, Any] | None:
+    """What the hook left about the Codex of this session; None for another worker.
+    A Codex session without it is `{}`, about which nothing is certain."""
+    worker = codex_provider.recall(store.session_dir(session_id))
+    if worker is None and any(
+        event.data.get("outcome_unknown") for event in store.events(session_id)
+    ):
+        return {}
+    return worker
+
+
+def choose_model(reviewer: Reviewer, route: Route | None) -> ModelChoice:
+    if route is None:
+        return reviewers.choose_model(reviewer)
+    return reviewers.choose_model(
+        reviewer, "codex", custom=route.custom, fallback=route.model
+    )
 
 
 def _binary() -> str | None:
     name = _harness()
     key = "LIVE_AGENT_REVIEW_CODEX" if name == "codex" else CLAUDE_ENV
     return os.environ.get(key) or shutil.which(name)
+
+
+def missing_reviewer(
+    worker: dict[str, Any] | None = None,
+    repo_root: Path | None = None,
+    *,
+    starting: bool = False,
+) -> str | None:
+    """Why no review can run here, or None. Raises `ConfigError`. `worker` and
+    `starting` as for `codex_provider.resolve`; the models are checked with a
+    `repo_root`."""
+    name = _harness()
+    if _binary() is None:
+        key = "LIVE_AGENT_REVIEW_CODEX" if name == "codex" else CLAUDE_ENV
+        return f"`{name}` is not on PATH (or set {key} to its path)"
+    route = reviewer_route(worker, starting=starting)
+    if repo_root is not None:
+        _check_reviewers(repo_root, route)
+    return None
+
+
+def _check_reviewers(repo_root: Path, route: Route | None) -> list[Reviewer]:
+    """The reviewers of the project; raises `ConfigError` if one that is on has no
+    model it could run with."""
+    reviewers.check_env()
+    found = reviewers.load(repo_root)
+    for reviewer in found:
+        if reviewer.enabled:
+            choose_model(reviewer, route)
+    return found
+
+
+def _start(
+    argv: list[str],
+    request: str,
+    cwd: Path,
+    timeout: float,
+    info: dict[str, Any],
+    env: dict[str, str] | None = None,
+) -> tuple[int | None, str, str]:
+    """`_invoke`, with what became of the process in `info["call"]`."""
+    info["call"] = "started"
+    try:
+        # Without `env` as the measurements call it.
+        result = (
+            _invoke(argv, request, cwd, timeout, env)
+            if env
+            else _invoke(argv, request, cwd, timeout)
+        )
+    except OSError as exc:
+        info["call"] = "not_started"
+        # A configured path that does not exist or is not a program.
+        raise _NotStartedError("no_" + _harness()) from exc
+    info["call"] = "killed" if result[0] is None else "finished"
+    return result
+
+
+def _remove(directory: Path, info: dict[str, Any]) -> None:
+    """Delete the call's temporary directory. On Windows a process killed a moment
+    ago still holds it, so it is tried for two seconds. A failure is noted and
+    never replaces the result of the call."""
+    for attempt in range(10):
+        try:
+            shutil.rmtree(directory)
+            info.pop("cleanup_error", None)
+            return
+        except OSError as exc:
+            info["cleanup_error"] = type(exc).__name__
+            if attempt < 9:
+                time.sleep(0.2)
 
 
 def _ask(
@@ -723,18 +885,28 @@ def _ask(
     cwd: Path,
     timeout: float,
     info: dict[str, Any],
+    route: Route | None = None,
 ) -> list[Any]:
-    """Codex reviews the supplied diff without loading project config."""
+    """One reviewer call. Codex reviews the supplied diff without loading the
+    user's or the project's configuration; `route` carries over the provider."""
     name = _harness()
     info["harness"] = name
     if name == "claude":
         argv = reviewer_argv(binary, reviewer, add_dirs)
-        result = _invoke(argv, request, cwd, timeout)
+        result = _start(argv, request, cwd, timeout, info)
         return _read_answer(*result, info)
-    with tempfile.TemporaryDirectory(prefix="relay-review-") as tmp:
-        directory = Path(tmp)
-        schema = directory / "schema.json"
-        schema.write_text(json.dumps(FINDINGS_SCHEMA), encoding="utf-8")
+    route = route or codex_provider.resolve()
+    info["provider"] = route.describe()
+    model = choose_model(reviewer, route).model
+    directory: Path | None = None
+    try:
+        try:
+            directory = Path(tempfile.mkdtemp(prefix="relay-review-"))
+            schema = directory / "schema.json"
+            schema.write_text(json.dumps(FINDINGS_SCHEMA), encoding="utf-8")
+        except OSError as exc:
+            info["call"] = "not_started"
+            raise _NotStartedError("temp_dir") from exc
         answer = directory / "answer.json"
         argv = [
             str(Path(binary).resolve()) if Path(binary).is_file() else binary,
@@ -753,15 +925,17 @@ def _ask(
             "read-only",
             "-c",
             'approval_policy="never"',
+            *route.args,
             "--output-schema",
             str(schema),
             "-o",
             str(answer),
         ]
-        model = os.environ.get(reviewers.MODEL_ENV) or reviewer.model
         if model:
             argv.extend(["--model", model])
-        code, out, _ = _invoke([*argv, "-"], request, directory, timeout)
+        code, out, _ = _start(
+            [*argv, "-"], request, directory, timeout, info, route.env
+        )
         info["exit_code"] = code
         info["usage"] = usage.from_codex(out)
         if code is None:
@@ -777,6 +951,21 @@ def _ask(
         if not isinstance(items, list):
             raise _ReviewFailedError("invalid_output")
         return items
+    finally:
+        if directory is not None:
+            _remove(directory, info)
+
+
+def _error_text(out: str) -> str | None:
+    """What a failed `claude -p` says about itself, such as a missing login."""
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        return None
+    text = answer.get("result") if isinstance(answer, dict) else None
+    if not isinstance(text, str) or not text.strip() or not answer.get("is_error"):
+        return None
+    return notices.brief(text)[:ERROR_TEXT_CHARS]
 
 
 def _read_answer(
@@ -791,6 +980,7 @@ def _read_answer(
         raise _ReviewFailedError("timeout")
     if code != 0:
         into["stderr_tail"] = redact.redact(err)[-STDERR_TAIL_CHARS:]
+        into["detail"] = _error_text(out)
         raise _ReviewFailedError("exit_code")
     try:
         parsed = json.loads(out)
@@ -816,9 +1006,9 @@ def _read_answer(
 class ReviewerCall:
     """What one `call_reviewer` gave: `reason` is None when the reviewer answered,
     else the `reviews.jsonl` reason (`config`, `no_claude`, `timeout`,
-    `exit_code`, `invalid_output`). `findings` are as the reviewer returned them,
-    not checked against a window (paths, event ids, severity threshold), with
-    every string masked by `redact`."""
+    `exit_code`, `invalid_output` and so on). `findings` are as the reviewer
+    returned them, not checked against a window (paths, event ids, severity
+    threshold), with every string masked by `redact`."""
 
     reason: str | None
     findings: list[dict[str, Any]]
@@ -865,17 +1055,15 @@ def call_reviewer(
     try:
         _harness()
         reviewers.check_env()
-        model = reviewers.effective_model(reviewer)
+        route = reviewer_route()
+        model = choose_model(reviewer, route).shown()
         if not reviewers.MODEL_PATTERN.fullmatch(model):
             raise reviewers.ConfigError(f"model {model!r} is not a model name")
         found = binary or _binary()
         if not found:
             raise _ReviewFailedError("no_" + _harness())
         left = review_timeout() if timeout is None else timeout
-        try:
-            items = _ask(found, reviewer, add_dirs, request, cwd, left, info)
-        except OSError as exc:
-            raise _ReviewFailedError("no_" + _harness()) from exc
+        items = _ask(found, reviewer, add_dirs, request, cwd, left, info, route)
     except reviewers.ConfigError:
         reason = "config"
     except _ReviewFailedError as failure:
@@ -928,19 +1116,33 @@ def _resolve_named(name: str, repo_root: Path, copies: list[Path]) -> Path | Non
     return None
 
 
+def _same_down_to(path: Path, reviewed: list[str], last: int) -> bool:
+    """Whether the file still begins with the reviewed lines up to `last` and
+    its margin, so that the line numbers up to `last` name the same lines in
+    both states."""
+    now = line_hashes(path)
+    if now is None or now == reviewed:
+        return now is not None
+    end = last + PLACE_MARGIN
+    return last <= len(reviewed) and now[:end] == reviewed[:end]
+
+
 def _make_finding(
     raw: Any,
     session_id: str,
     repo_root: Path,
     copies: list[Path],
     fingerprints: dict[str, str | None],
-    hashed: set[str],
+    hashed: dict[str, list[str]],
+    kept: dict[str, dict[str, list[str]]],
     process_started: float,
     known_ids: set[str],
     row: dict[str, Any],
     stored_at: float,
     reviewer: str,
 ) -> Finding:
+    """The finding of one answer item; the line hashes of a file outside the
+    window go into `kept` under the finding's id."""
     if not isinstance(raw, dict):
         raise TypeError("finding is not an object")
     message, evidence, name = raw["message"], raw["evidence"], raw.get("file")
@@ -955,6 +1157,8 @@ def _make_finding(
         raise TypeError("file must be a string or null")
     file: str | None = None
     revision: str | None = None
+    finding_id = uuid.uuid4().hex
+    changed_meanwhile = False
     lines = clean_lines(raw.get("lines"))
     resolved = _resolve_named(name, repo_root, copies) if name else None
     if resolved is None:
@@ -969,20 +1173,18 @@ def _make_finding(
         if key in fingerprints:
             revision = fingerprints[key]
             # The reviewer read the file during its call: its lines describe
-            # the hashed state only while the file still has that fingerprint.
+            # the hashed state only while the file is the same down to them.
             if lines is not None and (
-                key not in hashed or file_fingerprint(resolved) != revision
+                key not in hashed or not _same_down_to(resolved, hashed[key], lines[-1])
             ):
                 lines = None
         else:
-            lines = None
-            try:
-                fresh = resolved.stat().st_mtime <= process_started
-            except OSError:
-                fresh = False
-            revision = file_fingerprint(resolved) if fresh else None
+            revision, now = file_snapshot(resolved)
+            if revision is not None and now is not None:
+                kept[finding_id] = {key: now}
+                changed_meanwhile = resolved.stat().st_mtime > process_started
     return Finding(
-        id=uuid.uuid4().hex,
+        id=finding_id,
         session_id=session_id,
         severity=Severity(raw["severity"]),
         category=Category(raw["category"]),
@@ -996,6 +1198,7 @@ def _make_finding(
         review_id=str(row["review_id"]),
         ts=stored_at,
         reviewer=reviewer,
+        changed_during_review=changed_meanwhile,
     )
 
 
@@ -1116,7 +1319,7 @@ class _Window:
     match_paths: list[str]
     add_dirs: list[Path]
     # Files whose line hashes the store kept (keys of `fingerprints`).
-    hashed: set[str]
+    hashed: dict[str, list[str]]
 
 
 def _prepare(
@@ -1159,10 +1362,10 @@ def _prepare(
         diff = "(no diff: review of the process)"
     common["diff_cut"] = len(diff) > MAX_DIFF_CHARS
     hashes = {k: v[1] for k, v in snapshots.items() if v[0] and v[1] is not None}
-    hashed: set[str] = set()
+    hashed: dict[str, list[str]] = {}
     try:
         store.save_line_hashes(session_id, str(common["review_id"]), hashes)
-        hashed = set(hashes)
+        hashed = hashes
     except (OSError, ValueError) as exc:
         _log_error(repo_root, f"review {common['review_id']}", f"line hashes: {exc!r}")
     # The reviewer's cwd is the store root; in dontAsk mode it cannot read
@@ -1197,6 +1400,7 @@ def _call_reviewer(
     process_started: float,
     deadline: _Deadline,
     row: dict[str, Any],
+    route: Route | None,
 ) -> None:
     """One reviewer call and its findings; fills `row`, raises on failure."""
     cap_used = triggers.calls_in_turn(store.reviews(session_id), row.get("turn"))
@@ -1204,8 +1408,9 @@ def _call_reviewer(
         row["outcome"], row["reason"] = "skipped", "cap"
         return
     binary = _binary()
-    model = reviewers.effective_model(reviewer)
-    row["binary"], row["model"] = binary, model
+    choice = choose_model(reviewer, route)
+    row["binary"], row["model"] = binary, choice.shown()
+    row["model_note"] = choice.note
     if not binary:
         raise _ReviewFailedError("no_" + _harness())
     # Read at each call: what the earlier reviewers of this review stored is
@@ -1236,15 +1441,19 @@ def _call_reviewer(
                 f"review {row['review_id']}",
                 f"request of {reviewer.name} not saved: {exc}",
             )
-    row["model_called"] = True  # from here on the call counts against the cap
+    # From here on the call counts against the cap, whatever becomes of it: in this
+    # row, or in the row of the lock if this process dies.
+    row["model_called"] = True
+    store.mark_call(session_id, str(row["review_id"]), reviewer.name)
     try:
-        items = _ask(binary, reviewer, shared.add_dirs, request, repo_root, left, row)
-    except OSError as exc:
-        # The binary did not start (a configured path that does not exist, not
-        # executable): no model was called, and the reason is a missing claude.
+        items = _ask(
+            binary, reviewer, shared.add_dirs, request, repo_root, left, row, route
+        )
+    except _NotStartedError:
         row["model_called"] = False
-        raise _ReviewFailedError("no_" + _harness()) from exc
+        raise
     accepted: list[Finding] = []
+    kept: dict[str, dict[str, list[str]]] = {}
     known_ids = {e.id for e in shared.everything}
     stored_at = time.time()
     for raw in items:
@@ -1256,13 +1465,14 @@ def _call_reviewer(
                 shared.copies,
                 row["fingerprints"],
                 shared.hashed,
+                kept,
                 process_started,
                 known_ids,
                 row,
                 stored_at,
                 reviewer.name,
             )
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
             row["rejected"] += 1
             continue
         if reviewers.severity_rank(found.severity) < reviewers.severity_rank(
@@ -1271,6 +1481,14 @@ def _call_reviewer(
             row["below_threshold"] += 1
         else:
             accepted.append(found)
+    for finding in accepted:
+        if finding.lines is not None and finding.id in kept:
+            try:
+                store.save_line_hashes(session_id, finding.id, kept[finding.id])
+            except (OSError, ValueError) as exc:  # judged by the whole file then
+                _log_error(
+                    repo_root, f"review {row['review_id']}", f"line hashes: {exc!r}"
+                )
     store.add_findings(accepted)
     row["findings"] = len(accepted)
     row["findings_ready"] = time.time()
@@ -1287,6 +1505,7 @@ def _new_row(common: dict[str, Any], reviewer: str | None) -> dict[str, Any]:
         "events_during": None,
         "outcome": "failed",
         "reason": None,
+        "detail": None,
         "model_called": False,
         "findings": 0,
         "below_threshold": 0,
@@ -1295,6 +1514,8 @@ def _new_row(common: dict[str, Any], reviewer: str | None) -> dict[str, Any]:
         "request_saved": False,
         "binary": None,
         "model": None,
+        "model_note": None,
+        "call": None,
         "exit_code": None,
         "permission_denials": None,
         "cost_usd": None,
@@ -1390,13 +1611,15 @@ def _run_calls(
         _append_row(store, session_id, lock, row)
         return [row]
     try:
-        _harness()
-        reviewers.check_env()
-        found = reviewers.load(repo_root)
+        route = reviewer_route(
+            _worker(store, session_id), session=store.session_dir(session_id)
+        )
+        found = _check_reviewers(repo_root, route)
     except (reviewers.ConfigError, OSError) as exc:
         _log_error(repo_root, f"review {common['review_id']}", str(exc))
         row = _new_row(common, None)
         row["outcome"], row["reason"] = "failed", "config"
+        row["detail"] = notices.brief(exc)
         _append_row(store, session_id, lock, row)
         return [row]
     chosen = reviewers.select(found, str(shared.rule), shared.match_paths)
@@ -1421,10 +1644,13 @@ def _run_calls(
                 process_started,
                 deadline,
                 row,
+                route,
             )
         except Exception as failure:
             _fail(row, failure, repo_root)
         _append_row(store, session_id, lock, row)
+        if row["model_called"]:
+            store.mark_call(session_id, str(row["review_id"]), None)
         rows.append(row)
     return rows
 

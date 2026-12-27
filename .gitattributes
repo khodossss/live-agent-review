@@ -1,0 +1,2 @@
+# Read by a POSIX shell on every system: never converted to CRLF.
+*.sh -text

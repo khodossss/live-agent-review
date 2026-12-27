@@ -21,7 +21,8 @@ def test_codex_install(tmp_path: Path) -> None:
     groups = json.loads(target.read_text(encoding="utf8"))["hooks"]
     assert set(groups) == {"Stop", "PostToolUse", "UserPromptSubmit"}
     assert len(groups["Stop"]) == 2 and groups["Stop"][0] == existing
-    assert groups["Stop"][1]["hooks"][0]["command"].endswith("hook --codex")
+    assert groups["Stop"][1]["hooks"][0]["command"].endswith("hook --codex --wait 120")
+    assert groups["Stop"][1]["hooks"][0]["timeout"] == 140
 
 
 @pytest.mark.parametrize("tool", ["apply_patch", "Bash", "mcp__test__read"])

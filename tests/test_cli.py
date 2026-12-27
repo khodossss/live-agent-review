@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
+from live_agent_review import plugin
 from live_agent_review.cli import build_parser, main
+from live_agent_review.store import Store
 
 
 @pytest.mark.parametrize("command", ["hook", "install", "status", "uninstall", "usage"])
@@ -153,7 +156,7 @@ def test_init_creates_the_sample_once(
     text = target.read_text(encoding="utf-8")
     assert text.startswith("---\nname: live-agent-review\n")
     assert "description:" in text and "Live Agent Review" in text
-    assert "tools: Read, Grep, Glob" in text and "model: sonnet" in text
+    assert "tools: Read, Grep, Glob" in text and "model:" not in text
     body = text.split("---\n", 2)[2]
     assert "skill" not in body.lower() and "Live Agent Review" not in body
     target.write_text("mine\n", encoding="utf-8")
@@ -168,7 +171,7 @@ def test_the_sample_is_a_valid_reviewer(work: Path, isolated_home: Path) -> None
 
     assert main(["reviewers", "--init"]) == 0
     (only,) = reviewers.load(work, isolated_home)
-    assert only.name == "live-agent-review" and only.model == "sonnet"
+    assert only.name == "live-agent-review" and only.model is None
     assert only.instructions and "tools" in only.ignored
 
 
@@ -281,7 +284,10 @@ def test_the_help_gives_a_complete_sql_recipe_and_the_default_rule(
     out = capsys.readouterr().out
     assert "a reviewer that checks only SQL files for SQL injection" in out
     assert "live-agent-review-sql.md" in out
-    assert "name: live-agent-review-sql" in out and "model: sonnet" in out
+    assert (
+        "name: live-agent-review-sql" in out
+        and "model: sonnet (built-in default)" in out
+    )
     assert "[reviewers.live-agent-review-sql]" in out
     assert 'paths = ["**/*.sql"]' in out
     # the key of a block is the name from the list above
@@ -328,4 +334,40 @@ def test_status_counts_a_recorded_session(
     (session / "events.jsonl").write_text("", encoding="utf-8")
     assert main(["status"]) == 0
     out = capsys.readouterr().out
-    assert "s-1: events 0, reviews 0, findings 0, with an outcome 0" in out
+    assert "s-1: events 0, reviews finished 0, failed 0, findings 0, shown 0" in out
+
+
+def test_status_tells_good_reviews_from_failed_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_CLAUDE", sys.executable)
+    store = Store(tmp_path)
+    done = {"model_called": True, "cost_usd": 0.25, "usage": {"input": 7}}
+    for row in (
+        {"review_id": "r1", "outcome": "ok", **done},
+        {"review_id": "r2", "outcome": "ok", **done},
+        {"review_id": "r2", "outcome": "failed", "reason": "timeout", **done},
+        {"review_id": "r3", "outcome": "failed", "reason": "config", "detail": "why"},
+        {"review_id": "r4", "outcome": "skipped", "reason": "cap"},
+    ):
+        store.append_review("s-1", row)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "reviews finished 2, failed 1," in out
+    assert "last failure: why" in out and "skipped at the limit" in out
+    assert "recorded cost: calls 3," in out and "$0.75" in out
+    assert "reviewer: Claude Code" in out and "warning" not in out
+    # What it cannot see it does not claim.
+    assert "The Claude Code plugin is not visible to this command" in out
+    monkeypatch.delenv("LIVE_AGENT_REVIEW_CLAUDE")
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    assert main(["status"]) == 0
+    assert "no reviews will run: `claude` is not on PATH" in capsys.readouterr().out
+
+
+def test_the_version(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["--version"])
+    assert caught.value.code == 0
+    assert capsys.readouterr().out == f"live-agent-review {plugin.version()}\n"

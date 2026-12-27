@@ -38,9 +38,12 @@ atomically (no function of this module writes in another way):
   through a temporary file and `os.replace`, never created by it). So a process
   that dies before taking its lock over frees the window within
   `START_GRACE_SECONDS + STALE_GRACE_SECONDS`, not the whole review timeout.
-  A lock is abandoned when `now` is past its numeric `deadline` plus
-  `STALE_GRACE_SECONDS`; without one, when its `locked_ts` (or, if unreadable,
-  mtime) is older than the review timeout plus `STALE_GRACE_SECONDS`. One
+  With its deadline the process writes its `pid`. A lock is abandoned when that
+  process is gone (`process_gone`; not asked for a `cli` lock, which may come
+  from another machine or container), or when `now` is past its numeric
+  `deadline` plus `STALE_GRACE_SECONDS`; without one, when its `locked_ts` (or,
+  if unreadable, mtime) is older than the review timeout plus
+  `STALE_GRACE_SECONDS`. One
   claimant wins the right to take it (an exclusive `review.lock.reclaim`: two
   `os.replace` of one path can both succeed on Windows), moves it to a unique
   name, deletes it and appends a `failed` row with reason `stale_lock` to
@@ -50,6 +53,9 @@ atomically (no function of this module writes in another way):
   skipped or failed). The last whole row's `upto` is the
   boundary: events after it belong to the next review. The boundary moves on a
   failed review too, or an unavailable reviewer would be started on every step.
+
+Turn ends: `turn_ends.jsonl`, one row per `Stop` of a session nobody attends;
+the fields are named in `turn_end`.
 
 Delivery outcomes: `deliveries/<finding id>.json` of the session directory, one
 JSON object per finding that met a delivery boundary, created exclusively and
@@ -62,7 +68,9 @@ harness is found to have dropped that output (`mark_attempt_lost`).
 Line hashes: `lines/<review_id>.json` of the session directory, one JSON
 object per review, absolute path -> `models.line_hashes` of that file when the
 request was built (files without a fingerprint left out), created once
-exclusively (`save_line_hashes`). No text of the files, only hashes.
+exclusively (`save_line_hashes`); `lines/<finding id>.json` the same for a file
+that was not in the review's window, taken when the finding was stored. No text
+of the files, only hashes.
 
 Debug mode: the `debug` file in the store root (`DEBUG_MARK`). Only the review
 process reads it; then `requests/<review_id>.<reviewer>.txt` of the session
@@ -114,6 +122,38 @@ _RESERVED = frozenset(
 
 class UnknownEventError(LookupError):
     """`events(after=...)` got an id that is not in the session's log."""
+
+
+def process_gone(pid: object) -> bool:
+    """Whether no process `pid` runs. Any doubt, a reused number too, is False:
+    then the lock's deadline decides."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER: no such
+        try:
+            return bool(kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0)
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+    try:
+        # A child of this very process stays as a zombie until it is asked for.
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return True
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def review_timeout() -> float:
@@ -515,18 +555,28 @@ class Store:
     def extend_review_lock(
         self, session_id: str, review_id: str, deadline: float
     ) -> bool:
-        """Write `deadline` into the lock if it is `review_id`'s own; False if it
-        is not, if there is no lock (one is never created here) or if the
-        replace did not go through (on Windows a reader can hold the file: up to
-        three tries, 0.05 s apart)."""
+        """Write `deadline` and the `pid` of this process, which is the review's,
+        into the lock if it is `review_id`'s own; False if it is not, if there
+        is no lock (one is never created here) or if the replace did not go
+        through (on Windows a reader can hold the file: up to three tries,
+        0.05 s apart)."""
+        return self._rewrite_lock(
+            session_id, review_id, deadline=deadline, pid=os.getpid()
+        )
+
+    def mark_call(self, session_id: str, review_id: str, reviewer: str | None) -> bool:
+        """Note in the review's own lock that a call of `reviewer` is under way
+        (None: it is over, its row is written). If the process dies in between,
+        the row of the abandoned lock counts that call. False as above."""
+        return self._rewrite_lock(session_id, review_id, calling=reviewer)
+
+    def _rewrite_lock(self, session_id: str, review_id: str, **fields: Any) -> bool:
         lock = self.read_review_lock(session_id)
         if lock is None or lock.get("review_id") != review_id:
             return False
         path = self._lock_path(session_id)
         temp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-        data = json.dumps(
-            {**lock, "deadline": deadline}, ensure_ascii=False, separators=(",", ":")
-        )
+        data = json.dumps({**lock, **fields}, ensure_ascii=False, separators=(",", ":"))
         try:
             temp.write_bytes(data.encode("utf-8"))
             for attempt in range(3):
@@ -556,6 +606,8 @@ class Store:
     def lock_is_stale(
         self, session_id: str, lock: dict[str, Any], now: float | None = None
     ) -> bool:
+        if lock.get("source") != "cli" and process_gone(lock.get("pid")):
+            return True
         now = time.time() if now is None else now
         deadline = lock.get("deadline")
         if isinstance(deadline, int | float) and not isinstance(deadline, bool):
@@ -646,6 +698,12 @@ class Store:
                 "upto": upto,
                 "locked_ts": lock.get("locked_ts"),
                 **({"turn": lock["turn"]} if "turn" in lock else {}),
+                # The request may have been sent: the call counts.
+                **(
+                    {"reviewer": lock["calling"], "model_called": True}
+                    if lock.get("calling")
+                    else {}
+                ),
                 "finished": time.time(),
                 "outcome": "failed",
                 "reason": "stale_lock",
@@ -665,6 +723,15 @@ class Store:
     def last_review(self, session_id: str) -> dict[str, Any] | None:
         rows = self.reviews(session_id)
         return rows[-1] if rows else None
+
+    def append_turn_end(self, session_id: str, row: dict[str, Any]) -> None:
+        path = self._session_dir(session_id) / "turn_ends.jsonl"
+        line = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+        append_bytes(path, line.encode("utf-8") + b"\n")
+
+    def turn_ends(self, session_id: str) -> list[dict[str, Any]]:
+        """What `turn_end` recorded at each `Stop`, in line order."""
+        return _read_rows(self._session_dir(session_id) / "turn_ends.jsonl")
 
     # -- delivery outcomes ----------------------------------------------------
 

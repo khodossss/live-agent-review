@@ -61,7 +61,7 @@ _COUNTERS = {
     "Grep": ("numFiles", "numLines", "numMatches"),
     "Glob": ("numFiles",),
 }
-_SECRET_FILE_PATTERNS = (
+SECRET_FILE_PATTERNS = (
     ".env",
     ".env.*",
     "*.env",
@@ -76,6 +76,14 @@ _SECRET_FILE_PATTERNS = (
     "credentials*",
     "secrets*",
     ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".pgpass",
+    ".git-credentials",
+    ".htpasswd",
+    "*.jks",
+    "*.keystore",
+    "*.tfvars",
 )
 _SECRET_RE: re.Pattern[str] | None = None  # built on first use
 _NOT_SECRET_FILES = frozenset({".env.example", ".env.sample", ".env.template"})
@@ -472,7 +480,7 @@ def is_secret_file(name: str) -> bool:
     """Whether a file name (last path component) looks like a secrets file.
 
     Public: review keeps such files out of the diff, the fingerprints and the
-    reader list.
+    reader list, and does not let the reviewer open them.
     """
     global _SECRET_RE
     name = name.lower()
@@ -482,7 +490,7 @@ def is_secret_file(name: str) -> bool:
         import fnmatch  # only on failure paths: keep it off the hot start-up path
 
         _SECRET_RE = re.compile(
-            "|".join(fnmatch.translate(p) for p in _SECRET_FILE_PATTERNS)
+            "|".join(fnmatch.translate(p) for p in SECRET_FILE_PATTERNS)
         )
     return _SECRET_RE.match(name) is not None
 

@@ -1,0 +1,15 @@
+{
+  "name": "live-agent-review",
+  "description": "Live Agent Review for Claude Code",
+  "owner": {
+    "name": "khodossss",
+    "url": "https://github.com/khodossss"
+  },
+  "plugins": [
+    {
+      "name": "live-agent-review",
+      "source": "./",
+      "description": "A second, read-only agent reviews changes in the background while Claude works and sends its findings into the same session."
+    }
+  ]
+}

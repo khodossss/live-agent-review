@@ -1,0 +1,61 @@
+{
+  "description": "Records the session's steps, starts background reviews and hands their findings to Claude",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"\\\" <#\" >/dev/null\n. \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh\"\n#> > $null\n'{\"systemMessage\": \"Live Agent Review: no reviews will run, its hooks need Git Bash. Install Git for Windows (https://git-scm.com/downloads/win) and start a new session. Your work is not affected.\"}'\nexit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"\\\" <#\" >/dev/null\n. \"${CLAUDE_PLUGIN_ROOT}/scripts/live-agent-review-hook.sh\"\n#> > $null\nexit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"\\\" <#\" >/dev/null\n. \"${CLAUDE_PLUGIN_ROOT}/scripts/live-agent-review-hook.sh\"\n#> > $null\nexit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"\\\" <#\" >/dev/null\n. \"${CLAUDE_PLUGIN_ROOT}/scripts/live-agent-review-hook.sh\"\n#> > $null\nexit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo \"\\\" <#\" >/dev/null\nlar_wait=120\n. \"${CLAUDE_PLUGIN_ROOT}/scripts/live-agent-review-hook.sh\"\n#> > $null\nexit 0",
+            "timeout": 140
+          }
+        ]
+      }
+    ]
+  }
+}

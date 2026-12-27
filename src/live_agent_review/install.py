@@ -45,22 +45,28 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
+from live_agent_review.plugin import MARKERS
 from live_agent_review.store import DEBUG_MARK, STORE_DIR
+from live_agent_review.turn_end import STOP_TIMEOUT_SECONDS, WAIT_SECONDS
 
 EVENTS = ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
-MARKER = "live_agent_review.cli hook"
+MARKER = MARKERS[0]
 # The command of a hook installed under one of the project's earlier names: a new
 # install takes it over, so the settings do not keep a dead entry beside ours.
-LEGACY_MARKERS = ("agent_relay.cli hook", "live_reviewer.cli hook")
+LEGACY_MARKERS = MARKERS[1:]
 # Ceiling of the delay one step can suffer if the relay hangs; the harness
 # aborts the hook when it expires and drops its output. A calm call takes
 # 0.4-0.5 s and one under heavy CPU load 0.5-0.8 s (p90), but a start-up stall
 # of about 5 s outside the relay was seen once: the hooks printed at 6.1 s and
 # ended at 6.4-6.6 s, past a 5 s limit, and every output was dropped.
 HOOK_TIMEOUT_SECONDS = 10
+# The end of a turn may wait for a running review (`turn_end`): its hook is told
+# the limit and gets a harness timeout above it. The other events never wait.
+WAIT_ARGS = f" --wait {WAIT_SECONDS}"
 SETTINGS = Path(".claude") / "settings.local.json"
 CODEX_HOOKS = Path(".codex") / "hooks.json"
 EXCLUDE_LINES = ("/.live-agent-review/", "/.claude/settings.local.json")
@@ -87,15 +93,29 @@ def reviewers_hint(interpreter: str) -> str:
     return f"reviewers: run {command} reviewers to see or set them up"
 
 
-def hook_command() -> str:
-    """The shell command written to settings, built from `hook_argv`.
+def timeout_of(event: str) -> int:
+    return STOP_TIMEOUT_SECONDS if event == "Stop" else HOOK_TIMEOUT_SECONDS
+
+
+def hook_command(event: str = "") -> str:
+    """The shell command written to settings for `event`, built from `hook_argv`.
 
     The tail makes a failure to start the interpreter at all (a removed
     environment: exit 127) end in empty output and exit code 0 as well.
     """
     argv = hook_argv()
     argv[0] = argv[0].replace("\\", "/")
-    return " ".join(shlex.quote(arg) for arg in argv) + " 2>/dev/null || true"
+    call = " ".join(shlex.quote(arg) for arg in argv)
+    return f"{call}{WAIT_ARGS if event == 'Stop' else ''} 2>/dev/null || true"
+
+
+def codex_command(event: str = "") -> str:
+    argv = hook_argv()
+    if sys.platform == "win32":
+        call = "& '" + argv[0].replace("'", "''") + "' " + " ".join(argv[1:])
+    else:
+        call = shlex.join(argv)
+    return f"{call} --codex{WAIT_ARGS if event == 'Stop' else ''}"
 
 
 def check_hook_importable() -> None:
@@ -123,7 +143,9 @@ def check_hook_importable() -> None:
 
 
 def _merge(
-    settings: dict[str, Any], command: str, events: tuple[str, ...] = EVENTS
+    settings: dict[str, Any],
+    command_of: Callable[[str], str],
+    events: tuple[str, ...] = EVENTS,
 ) -> dict[str, str]:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -133,6 +155,7 @@ def _merge(
             raise InstallError(f"`hooks.{name}` in settings is not an array")
     result: dict[str, str] = {}
     for name in events:
+        command, timeout = command_of(name), timeout_of(name)
         groups = hooks.setdefault(name, [])
         ours = None
         for group in groups:
@@ -152,18 +175,15 @@ def _merge(
                         {
                             "type": "command",
                             "command": command,
-                            "timeout": HOOK_TIMEOUT_SECONDS,
+                            "timeout": timeout,
                         }
                     ]
                 }
             )
             result[name] = "added"
-        elif (
-            ours.get("command") != command
-            or ours.get("timeout") != HOOK_TIMEOUT_SECONDS
-        ):
+        elif ours.get("command") != command or ours.get("timeout") != timeout:
             ours["command"] = command
-            ours["timeout"] = HOOK_TIMEOUT_SECONDS
+            ours["timeout"] = timeout
             result[name] = "updated"
         else:
             result[name] = "unchanged"
@@ -346,15 +366,7 @@ def run(
             if not isinstance(loaded, dict):
                 raise InstallError(f"{path}: top level is not an object")
             settings = loaded
-        command = hook_command()
-        if codex:
-            argv = hook_argv()
-            if sys.platform == "win32":
-                command = "& '" + argv[0].replace("'", "''") + "' " + " ".join(argv[1:])
-            else:
-                command = shlex.join(argv)
-            command += " --codex"
-        result = _merge(settings, command, events)
+        result = _merge(settings, codex_command if codex else hook_command, events)
         if (
             any(status != "unchanged" for status in result.values())
             or not path.exists()
@@ -387,12 +399,28 @@ def run(
             file=stderr,
         )
         return 1
+    from live_agent_review.plugin import project_root, version
+
     interpreter = sys.executable.replace("\\", "/")
-    lines = [f"settings: {path}"]
+    lines = [f"live-agent-review {version()}", f"settings: {path}"]
+    if project_root(root) is None:
+        lines.append(
+            f"warning: {root} is not in a Git repository, so there will be no diff to "
+            "review. Run `git init`, or install in the root of your project"
+        )
     if codex:
+        from live_agent_review import codex_provider
+
+        codex_provider.learn()
         lines.append(
             "Trust this project and review the commands in Codex /hooks before running."
         )
+        if os.environ.get("LIVE_AGENT_REVIEW_REVIEWER_HARNESS") != "codex":
+            lines.append(
+                "reviewer: Claude Code, so your prompts, recent activity and the diff "
+                "go to the provider of your `claude`. To review with Codex set "
+                "LIVE_AGENT_REVIEW_REVIEWER_HARNESS=codex where Codex starts"
+            )
     lines += [f"  {name}: {result[name]}" for name in events]
     lines += [
         f"git exclude: {exclude}",

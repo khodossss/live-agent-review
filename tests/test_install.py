@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from live_agent_review import cli, install
+from live_agent_review.turn_end import STOP_TIMEOUT_SECONDS
 
 EVENTS = ["UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"]
 MARK = "live_agent_review.cli hook"
@@ -66,7 +67,10 @@ def test_clean_repo(repo: Path) -> None:
         (group,) = data["hooks"][name]
         assert "matcher" not in group
         (handler,) = group["hooks"]
-        assert handler["type"] == "command" and handler["timeout"] == 10
+        assert handler["type"] == "command"
+        # Only the end of a turn may wait for a review, and is told how long.
+        assert handler["timeout"] == (140 if name == "Stop" else 10)
+        assert (" hook --wait 120 " in handler["command"]) is (name == "Stop")
         assert " -I -m live_agent_review.cli hook" in handler["command"]
         assert handler["command"].endswith(" 2>/dev/null || true")
         assert "\\" not in handler["command"]
@@ -80,10 +84,12 @@ def test_command_is_built_from_hook_argv(repo: Path) -> None:
     command = load(repo)["hooks"]["Stop"][0]["hooks"][0]["command"]
     argv = install.hook_argv()
     assert argv[1:] == ["-I", "-m", "live_agent_review.cli", "hook"]
-    assert command == install.hook_command()
+    assert command == install.hook_command("Stop")
     assert shlex.split(command) == [
         argv[0].replace("\\", "/"),
         *argv[1:],
+        "--wait",
+        "120",
         "2>/dev/null",
         "||",
         "true",
@@ -104,7 +110,7 @@ def test_old_command_without_isolation_is_updated(repo: Path) -> None:
     run_install(repo)
     stop = load(repo)["hooks"]["Stop"]
     assert len(stop) == 1
-    assert stop[0]["hooks"][0]["command"] == install.hook_command()
+    assert stop[0]["hooks"][0]["command"] == install.hook_command("Stop")
 
 
 def test_foreign_entries_are_kept(repo: Path) -> None:
@@ -161,7 +167,7 @@ def test_stale_command_is_updated_in_place(repo: Path) -> None:
     stop = load(repo)["hooks"]["Stop"]
     assert len(stop) == 1
     assert stop[0]["hooks"][0]["command"] != "/old/py -m live_agent_review.cli hook"
-    assert stop[0]["hooks"][0]["timeout"] == install.HOOK_TIMEOUT_SECONDS == 10
+    assert stop[0]["hooks"][0]["timeout"] == STOP_TIMEOUT_SECONDS == 140
 
 
 @pytest.mark.parametrize(
@@ -359,7 +365,7 @@ def test_merge_takes_over_a_hook_installed_under_an_earlier_name(module: str) ->
 
     old = {"type": "command", "command": f"py -m {module}.cli hook", "timeout": 1}
     settings = {"hooks": {name: [{"hooks": [dict(old)]}] for name in EVENTS}}
-    _merge(settings, "py -m live_agent_review.cli hook")
+    _merge(settings, lambda _event: "py -m live_agent_review.cli hook")
     for name in EVENTS:
         handlers = [h for g in settings["hooks"][name] for h in g["hooks"]]
         assert [h["command"] for h in handlers] == ["py -m live_agent_review.cli hook"]

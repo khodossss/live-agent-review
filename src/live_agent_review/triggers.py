@@ -496,9 +496,10 @@ def review_due(events_since_last_review: Sequence[Event]) -> bool:
 
 def counts_against_cap(row: dict[str, Any]) -> bool:
     """Whether a `reviews.jsonl` row used a model call (it is what the cap
-    bounds): the review process marks `model_called` just before it starts
-    claude. Every review that never got there (skipped, abandoned lock, missing
-    binary, a failure before the call) has no such mark."""
+    bounds): the review process marks `model_called` just before it starts the
+    reviewer and takes the mark back only if the program did not start. So a call
+    whose result is not known (timeout, error, the review process died) counts.
+    Every review that never got there has no such mark."""
     return row.get("model_called") is True
 
 
@@ -566,8 +567,8 @@ def spawn_review(repo_root: Path, session_id: str, review_id: str) -> None:
     argv = [
         sys.executable,
         "-I",
-        "-m",
-        "live_agent_review.cli",
+        # As a file: the plugin's copy of the package is installed nowhere.
+        str(Path(__file__).with_name("__main__.py")),
         "review",
         "--session",
         session_id,

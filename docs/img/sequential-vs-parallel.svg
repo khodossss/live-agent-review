@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" role="img" aria-label="End-of-task review versus Live Agent Review">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" role="img" aria-label="Review at the end of the task versus review alongside the work">
   <style>
     text { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
     .bg { fill: #ffffff; stroke: #d0d7de; }
@@ -6,7 +6,6 @@
     .m { fill: #59636e; }
     .ln { stroke: #59636e; }
     .wait { fill: #eaeef2; stroke: #8c959f; }
-    .in { fill: #ffffff; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #0d1117; stroke: #30363d; }
       .t { fill: #e6edf3; }
@@ -20,50 +19,49 @@
       <path d="M0 0 L10 5 L0 10 z" fill="#d29922"/>
     </marker>
   </defs>
-  <rect class="bg" x="0.5" y="0.5" width="959" height="379" rx="10"/>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="469" rx="10"/>
 
-  <!-- A: end-of-task review -->
-  <text class="t" x="24" y="36" font-size="17" font-weight="700">End-of-task review</text>
-  <text class="m" x="24" y="86" font-size="14">Worker</text>
-  <text class="m" x="24" y="130" font-size="14">Reviewer</text>
-  <line class="ln" x1="300" y1="56" x2="700" y2="56" stroke-width="1.5"/>
-  <line class="ln" x1="300" y1="50" x2="300" y2="62" stroke-width="1.5"/>
-  <line class="ln" x1="700" y1="50" x2="700" y2="62" stroke-width="1.5"/>
-  <text class="t" x="500" y="46" font-size="13" text-anchor="middle">304 s from defect to finding (median)</text>
-  <rect x="140" y="68" width="420" height="26" rx="5" fill="#3b82f6"/>
-  <text class="in" x="160" y="86" font-size="13" fill="#ffffff">codes the whole task</text>
-  <rect x="294" y="68" width="12" height="26" fill="#f85149"/>
-  <rect class="wait" x="560" y="68" width="140" height="26" rx="5" stroke-dasharray="4 3"/>
-  <text class="m" x="630" y="86" font-size="13" text-anchor="middle">stops and waits</text>
-  <rect x="700" y="68" width="150" height="26" rx="5" fill="#2ea043"/>
-  <text x="775" y="86" font-size="13" text-anchor="middle" fill="#ffffff">reworks</text>
-  <rect x="560" y="112" width="140" height="26" rx="5" fill="#d29922"/>
-  <text x="630" y="130" font-size="13" text-anchor="middle" fill="#1f2328">reviews it all</text>
-  <text class="m" x="300" y="112" font-size="12" text-anchor="middle">defect</text>
+  <!-- A: one review at the end -->
+  <text class="t" x="24" y="38" font-size="19" font-weight="700">Review at the end of the task</text>
+  <text class="m" x="24" y="92" font-size="16">Agent</text>
+  <text class="m" x="24" y="142" font-size="16">Reviewer</text>
+  <rect x="120" y="70" width="400" height="34" rx="5" fill="#1f6feb"/>
+  <text x="370" y="93" font-size="16" text-anchor="middle" fill="#ffffff">builds on the mistake</text>
+  <rect x="222" y="70" width="12" height="34" fill="#f85149"/>
+  <text class="m" x="228" y="61" font-size="15" text-anchor="middle">mistake</text>
+  <rect class="wait" x="520" y="70" width="170" height="34" rx="5" stroke-dasharray="4 3"/>
+  <text class="m" x="605" y="93" font-size="16" text-anchor="middle">waits</text>
+  <rect x="520" y="120" width="170" height="34" rx="5" fill="#d29922"/>
+  <text x="605" y="143" font-size="16" text-anchor="middle" fill="#1f2328">reviews it all</text>
+  <line x1="690" y1="126" x2="706" y2="108" stroke="#d29922" stroke-width="2.5" marker-end="url(#arr)"/>
+  <rect x="700" y="70" width="236" height="34" rx="5" fill="#1a7f37"/>
+  <text x="818" y="93" font-size="16" text-anchor="middle" fill="#ffffff">goes back and fixes</text>
 
-  <line class="ln" x1="24" y1="176" x2="936" y2="176" stroke-width="1" stroke-dasharray="2 4"/>
+  <line class="ln" x1="24" y1="186" x2="936" y2="186" stroke-width="1" stroke-dasharray="2 4"/>
 
-  <!-- B: Live Agent Review -->
-  <text class="t" x="24" y="216" font-size="17" font-weight="700">Live Agent Review</text>
-  <text class="m" x="24" y="266" font-size="14">Worker</text>
-  <text class="m" x="24" y="310" font-size="14">Reviewer</text>
-  <line class="ln" x1="300" y1="236" x2="356" y2="236" stroke-width="1.5"/>
-  <line class="ln" x1="300" y1="230" x2="300" y2="242" stroke-width="1.5"/>
-  <line class="ln" x1="356" y1="230" x2="356" y2="242" stroke-width="1.5"/>
-  <text class="t" x="364" y="240" font-size="13">35 s from defect to finding (median)</text>
-  <rect x="140" y="248" width="710" height="26" rx="5" fill="#3b82f6"/>
-  <rect x="294" y="248" width="12" height="26" fill="#f85149"/>
-  <rect x="356" y="248" width="44" height="26" fill="#2ea043"/>
-  <text x="560" y="266" font-size="13" fill="#ffffff">keeps working, fixes on the way</text>
+  <!-- B: reviews alongside -->
+  <text class="t" x="24" y="226" font-size="19" font-weight="700">Live Agent Review</text>
+  <text class="m" x="24" y="280" font-size="16">Agent</text>
+  <text class="m" x="24" y="330" font-size="16">Reviewer</text>
+  <rect x="120" y="258" width="570" height="34" rx="5" fill="#1f6feb"/>
+  <rect x="222" y="258" width="12" height="34" fill="#f85149"/>
+  <text class="m" x="228" y="249" font-size="15" text-anchor="middle">mistake</text>
+  <rect x="350" y="258" width="56" height="34" fill="#1a7f37"/>
+  <text x="378" y="281" font-size="16" text-anchor="middle" fill="#ffffff">fixes</text>
+  <text x="548" y="281" font-size="16" text-anchor="middle" fill="#ffffff">keeps working</text>
   <g fill="#d29922">
-    <rect x="236" y="292" width="40" height="26" rx="5"/>
-    <rect x="306" y="292" width="44" height="26" rx="5"/>
-    <rect x="520" y="292" width="44" height="26" rx="5"/>
-    <rect x="640" y="292" width="44" height="26" rx="5"/>
+    <rect x="256" y="308" width="76" height="34" rx="5"/>
+    <rect x="450" y="308" width="76" height="34" rx="5"/>
+    <rect x="690" y="308" width="96" height="34" rx="5"/>
   </g>
-  <line x1="344" y1="292" x2="356" y2="278" stroke="#d29922" stroke-width="2.5" marker-end="url(#arr)"/>
-  <text class="m" x="700" y="310" font-size="13">small reviews alongside, read-only</text>
-  <text class="m" x="300" y="336" font-size="12" text-anchor="middle">defect</text>
+  <line x1="332" y1="314" x2="348" y2="296" stroke="#d29922" stroke-width="2.5" marker-end="url(#arr)"/>
+  <rect class="wait" x="690" y="258" width="96" height="34" rx="5" stroke-dasharray="4 3"/>
+  <text class="m" x="738" y="281" font-size="16" text-anchor="middle">may wait</text>
+  <text x="738" y="331" font-size="16" text-anchor="middle" fill="#1f2328">last review</text>
+  <rect class="wait" x="792" y="258" width="144" height="34" rx="5" stroke-dasharray="4 3"/>
+  <text class="m" x="864" y="281" font-size="16" text-anchor="middle">fixes, if needed</text>
 
-  <text class="m" x="24" y="366" font-size="12">Schematic, not to scale.</text>
+  <text class="m" x="24" y="386" font-size="15">The last review can still be running when the agent finishes. A one-shot run waits for it, up to 120 seconds.</text>
+  <text class="m" x="24" y="410" font-size="15">In an interactive session the agent does not wait: it gets late findings with your next message.</text>
+  <text class="m" x="24" y="446" font-size="14">Illustration, not a measurement. The lengths show the order of steps, not how long they take.</text>
 </svg>

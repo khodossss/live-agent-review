@@ -77,6 +77,9 @@ class Finding:
     `revision`, ascending and unique (one line, or the first and last of a
     range: delivery judges the span from the first to the last); None when the
     reviewer named none or they cannot be vouched for (see `review`).
+
+    `changed_during_review`: the file changed while the review ran and was not in
+    its window, so the finding may describe an earlier state than `revision`.
     """
 
     id: str
@@ -92,6 +95,7 @@ class Finding:
     ts: float | None = None
     reviewer: str | None = None
     lines: tuple[int, ...] | None = None
+    changed_during_review: bool = False
 
     def __post_init__(self) -> None:
         if not self.message.strip():
@@ -114,6 +118,7 @@ class Finding:
             "ts": self.ts,
             "reviewer": self.reviewer,
             "lines": None if self.lines is None else list(self.lines),
+            **({"changed_during_review": True} if self.changed_during_review else {}),
         }
 
     @classmethod
@@ -140,6 +145,7 @@ class Finding:
             ts=None if ts is None else float(ts),
             reviewer=None if reviewer is None else str(reviewer),
             lines=None if lines is None else clean_lines(lines),
+            changed_during_review=raw.get("changed_during_review") is True,
         )
 
 

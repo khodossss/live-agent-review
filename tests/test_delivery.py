@@ -4,6 +4,7 @@ import io
 import json
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -378,6 +379,22 @@ def test_change_away_from_the_place_keeps_the_finding_live(repo: Path) -> None:
     assert record["outcome"] == delivery.DELIVERED and record["file_changed"] is True
     # Whole-file judging (no kept hashes) still calls it stale.
     assert delivery.is_stale(live, repo)
+
+
+def test_a_finding_outside_the_window_is_judged_by_its_own_hashes(repo: Path) -> None:
+    store = Store(repo)
+    live = replace(
+        placed(repo, store, (2,)), review_id="other", changed_during_review=True
+    )
+    hashes = store.line_hashes(SID, "rev1")
+    store.save_line_hashes(SID, live.id, hashes)
+    store.add_findings([live])
+    edit_line(repo, 9)
+    assert delivery.CHANGED_NOTE in context_of(run_hook(tool_payload(repo)))
+    settle(repo)
+    record = store.deliveries(SID)[live.id]
+    assert record["outcome"] == delivery.DELIVERED
+    assert record["changed_during_review"] is True
 
 
 @pytest.mark.parametrize("changed", [2, 5, 1])
@@ -875,7 +892,9 @@ def test_a_slot_taken_by_another_hook_blocks_any_other_decision(
     boundary_event = Event(
         id="e9", session_id=SID, type=EventType.TOOL_COMPLETED, ts=0.0
     )
-    here = delivery._Boundary(store, repo, boundary_event, "PostToolUse", 0, {})
+    here = delivery._Boundary(
+        store, repo, boundary_event, "PostToolUse", 0, {}, delivery.TOOL
+    )
     here.judge(old)
     assert store.deliveries(SID) == {}  # not also recorded stale
 

@@ -18,6 +18,9 @@ The worker is an interactive session, so there are two boundaries only:
   The text asks the worker to end the turn with its whole answer for the user,
   restated, because what it says after the hold becomes the turn's final
   answer.
+  In a session nobody attends a turn already held may be held once more: the
+  caller says so (`again`, decided by `turn_end`), and that `Stop` is a
+  `turn_end` boundary too.
 A tool call denied by permissions makes no event, so it is no boundary. A
 prompt is no boundary either. There is no interruption and no urgency level
 beyond these two.
@@ -104,7 +107,9 @@ exclusively, never rewritten:
    "ts", "duplicate_of": <finding id, only with "duplicate">,
    "stale_by": "place"|"file"|"prompt" <only with "stale">,
    "file_changed": true <a printed finding whose file changed after the review
-   but not at its place; absent otherwise>}
+   but not at its place; absent otherwise>,
+   "changed_during_review": true <a printed finding with that mark, shown with
+   `CHANGED_NOTE`; absent otherwise>}
 `ts`, `boundary` and `event_id` are those of the decision or the printing. A
 settled attempt (`delivered`, `unconfirmed` judged by the session file,
 `lost`) also carries the slot's "ref", "tool_use_id", "transcript_offset" and
@@ -120,7 +125,7 @@ message is folded to one line and every line of evidence is indented.
 
 Off switch: with `NO_DELIVERY_ENV` set to any non-empty value in the worker's
 environment (the hook inherits it) nothing is delivered and nothing is
-recorded; a measurement session without delivery (`tools/selfrun.py`) sets it.
+recorded; a measurement session without delivery sets it.
 
 Cost per hook step: outcome records and attempts are only listed; an open
 attempt costs one bounded read of the session file; at a boundary the findings
@@ -173,9 +178,9 @@ LOOKBACK_BYTES = 256 * 1024
 CANCEL_LOOKBACK_SECONDS = 30
 # An attempt file still empty after this long was left by a killed process.
 STUCK_ATTEMPT_SECONDS = 30
-# The relay's hook command carries this (`install.MARKER`); a cancel entry that
-# names another command is another hook's.
-HOOK_MARKER = "live_agent_review.cli hook"
+# The relay's hook command carries one of these (`install.MARKER`, the plugin's
+# script); a cancel entry that names another command is another hook's.
+HOOK_MARKERS = ("live_agent_review.cli hook", "live-agent-review-hook.sh")
 NO_DELIVERY_ENV = "LIVE_AGENT_REVIEW_NO_DELIVERY"
 # Urgent findings go out at the next tool call; info waits for the turn end.
 URGENT = frozenset({Severity.CRITICAL, Severity.HIGH, Severity.WARNING})
@@ -208,6 +213,12 @@ TURN_END_FOOTER = (
     "the user does not see these findings. So end your turn with your complete "
     "answer to the user's request, restated in full as if the findings had not "
     "come, then at most one sentence on what you did about them."
+)
+
+
+CHANGED_NOTE = (
+    "Note: this file changed while the review was running; the finding may "
+    "describe its earlier state."
 )
 
 
@@ -310,7 +321,8 @@ def render_one(number: int, finding: Finding) -> str:
     head = f"{number}. [{finding.severity.value} · {finding.category.value}{where}]"
     message = _cut(_one_line(finding.message))
     evidence = "\n   ".join(_cut(finding.evidence).splitlines())
-    return f"{head} {message}\n   Evidence: {evidence}"
+    note = f"\n   {CHANGED_NOTE}" if finding.changed_during_review else ""
+    return f"{head} {message}\n   Evidence: {evidence}{note}"
 
 
 def ref_line(ref: str) -> str:
@@ -348,7 +360,7 @@ def _ours_cancelled(entry: Any, attempt: dict[str, Any], before: bool) -> bool:
     if found.get("hookEvent") != hook_event:
         return False
     command = found.get("command")
-    if isinstance(command, str) and HOOK_MARKER not in command:
+    if isinstance(command, str) and not any(m in command for m in HOOK_MARKERS):
         return False  # another hook of the same event
     if hook_event != "Stop":
         return bool(found.get("toolUseID")) and (
@@ -548,12 +560,13 @@ class _Boundary:
         hook_event: str,
         transcript_offset: int | None,
         attempts: dict[str, dict[int, bool]],
+        boundary: str,
     ) -> None:
         self.store = store
         self.repo_root = repo_root
         self.event = event
         self.hook_event = hook_event
-        self.boundary = boundary_of(event) or ""
+        self.boundary = boundary
         self.chosen: list[Finding] = []
         self.ref = uuid.uuid4().hex[:12]
         self.used = len(render([], self.boundary, self.ref))
@@ -564,14 +577,19 @@ class _Boundary:
         self._hashes: dict[str, dict[str, list[str]]] = {}
 
     def reviewed(self, finding: Finding, path: Path) -> list[str] | None:
-        """The line hashes the finding's review kept of `path`, read once per
-        review at this boundary."""
-        if finding.review_id is None:
-            return None
-        if finding.review_id not in self._hashes:
-            kept = self.store.line_hashes(self.event.session_id, finding.review_id)
-            self._hashes[finding.review_id] = {path_key(k): v for k, v in kept.items()}
-        return self._hashes[finding.review_id].get(path_key(path))
+        """The line hashes kept of `path` by the finding's review, or for the
+        finding alone (a file outside the review's window); each read once at
+        this boundary."""
+        for owner in (finding.review_id, finding.id):
+            if owner is None:
+                continue
+            if owner not in self._hashes:
+                kept = self.store.line_hashes(self.event.session_id, owner)
+                self._hashes[owner] = {path_key(k): v for k, v in kept.items()}
+            found = self._hashes[owner].get(path_key(path))
+            if found is not None:
+                return found
+        return None
 
     def _claim_slot(self, finding: Finding, extra: dict[str, Any]) -> bool:
         """Claim the finding's next attempt slot: every decision about a
@@ -596,6 +614,8 @@ class _Boundary:
         """Claim the right to print `finding` here: an open attempt when the
         session file can tell its fate, else one decided `unconfirmed`."""
         changed: dict[str, Any] = {"file_changed": True} if file_changed else {}
+        if finding.changed_during_review:
+            changed["changed_during_review"] = True
         if self.transcript_offset is None:
             return self.decide(finding, UNCONFIRMED, ref=self.ref, **changed)
         tool_use_id = self.event.data.get("tool_use_id")
@@ -676,11 +696,13 @@ def deliver(
     event: Event,
     hook_event: str,
     transcript: Path | None = None,
+    *,
+    again: bool = False,
 ) -> dict[str, Any] | None:
     """Settle earlier attempts by the session file `transcript`, then judge and
     claim the findings of this boundary; the harness output that shows them, or
     None when there is nothing to show. Every hook call settles, a boundary or
-    not."""
+    not. `again`: this end of a turn is a boundary although the turn was held."""
     if os.environ.get(NO_DELIVERY_ENV):
         return None
     sid = event.session_id
@@ -688,14 +710,21 @@ def deliver(
     attempts = store.attempt_states(sid)
     if attempts:
         _settle_attempts(store, event, transcript, final, attempts)
-    if boundary_of(event) is None:
+    boundary = TURN_END if again else boundary_of(event)
+    if boundary is None:
         return None
     findings = store.findings(sid)
     if not findings:
         return None
     pending = [f for f in findings if f.id not in final and _due_again(attempts, f.id)]
     here = _Boundary(
-        store, repo_root, event, hook_event, _transcript_size(transcript), attempts
+        store,
+        repo_root,
+        event,
+        hook_event,
+        _transcript_size(transcript),
+        attempts,
+        boundary,
     )
     due = select(pending, here.boundary)
     if not due:

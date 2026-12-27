@@ -10,7 +10,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
-DEFAULT_PATHS = ["src", "tests", "tools"]
+DEFAULT_PATHS = ["src", "scripts", "tests", "tools"]
 
 
 def run_steps(paths: list[str]) -> list[str]:

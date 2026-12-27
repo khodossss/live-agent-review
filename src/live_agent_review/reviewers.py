@@ -72,7 +72,15 @@ PREFIX = "live-agent-review-"
 MAX_INSTRUCTIONS_CHARS = 20_000
 RULE_NAMES = ("R1", "R2", "R3", "R4")
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
-MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}")
+HARNESS_ENV = "LIVE_AGENT_REVIEW_REVIEWER_HARNESS"
+# `/` and `@`: the names of gateways (`vendor/model`).
+MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}")
+# Short names only Claude Code knows, and full names of Claude models.
+CLAUDE_ALIAS = re.compile(
+    r"(?:sonnet|opus|haiku|fable|opusplan|best|default)(?:\[\w+\])?", re.IGNORECASE
+)
+CLAUDE_MODEL = re.compile(r"(?:.*[./])?claude-.+", re.IGNORECASE)
+OPENAI_MODEL = re.compile(r"(?:openai/)?(?:gpt-|chatgpt-|codex-|o\d).*", re.IGNORECASE)
 SKILL_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _KEYS = frozenset({"enabled", "rules", "paths", "min_severity"})
 _KEY_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(.*)")
@@ -178,7 +186,7 @@ def _check_model(model: str, where: str) -> str:
     if MODEL_PATTERN.fullmatch(model) is None:
         raise ConfigError(
             f"{where}: model {model!r} is not a plain model name "
-            f"(letters, digits and . _ : [ ] -, up to 128, starting with a "
+            f"(letters, digits and . _ : / @ [ ] -, up to 128, starting with a "
             "letter or a digit)"
         )
     return model
@@ -469,20 +477,88 @@ def select(
     return chosen
 
 
+@dataclass(frozen=True)
+class ModelChoice:
+    # None: no `--model`, Codex takes its own default.
+    model: str | None
+    # Why the model of the agent file is not used, if it is not.
+    note: str | None = None
+
+    def shown(self) -> str:
+        return self.model or "codex-default"
+
+
+def _foreign(model: str, harness: str, custom: bool) -> bool:
+    """Whether `model` belongs to the other provider. A custom endpoint may serve
+    any full name, but never the short names of Claude Code."""
+    if harness == "codex":
+        if CLAUDE_ALIAS.fullmatch(model):
+            return True
+        return not custom and CLAUDE_MODEL.fullmatch(model) is not None
+    return not custom and OPENAI_MODEL.fullmatch(model) is not None
+
+
+def choose_model(
+    reviewer: Reviewer,
+    harness: str | None = None,
+    *,
+    custom: bool = False,
+    fallback: str | None = None,
+) -> ModelChoice:
+    """The environment, then the agent file, then `fallback`, then the default.
+
+    An agent file is written for Claude Code and may serve both clients, so a model
+    of the other provider in it is left out, with a note. `LIVE_AGENT_REVIEW_MODEL`
+    is meant for this reviewer: there the same mistake is a `ConfigError`. `custom`:
+    the reviewer's endpoint is not the provider's own."""
+    harness = harness or os.environ.get(HARNESS_ENV) or "claude"
+    if harness != "codex":
+        custom = custom or bool(os.environ.get("ANTHROPIC_BASE_URL"))
+    title = "Codex" if harness == "codex" else "Claude Code"
+    named = os.environ.get(MODEL_ENV)
+    if named:
+        if not custom and _foreign(named, harness, custom):
+            raise ConfigError(
+                f"{MODEL_ENV}={named} is not a model of {title}, which reviews here. "
+                f"Name one of its models, unset it, or change {HARNESS_ENV}"
+            )
+        return ModelChoice(named)
+    note = None
+    if reviewer.model:
+        if not _foreign(reviewer.model, harness, custom):
+            return ModelChoice(reviewer.model)
+        note = f"`model: {reviewer.model}` is not a model of {title} and is not used"
+    if harness != "codex":
+        return ModelChoice(fallback or DEFAULT_MODEL, note)
+    if custom and not fallback:
+        raise ConfigError(
+            f"{note + '; ' if note else ''}no model is known for the reviewer's "
+            f"provider: name one in {MODEL_ENV}"
+        )
+    return ModelChoice(fallback if custom else None, note)
+
+
 def effective_model(reviewer: Reviewer) -> str:
-    """The environment, then the agent file, then the built-in default."""
-    default = (
-        "codex-default"
-        if os.environ.get("LIVE_AGENT_REVIEW_REVIEWER_HARNESS") == "codex"
-        else DEFAULT_MODEL
-    )
-    return os.environ.get(MODEL_ENV) or reviewer.model or default
+    """The model of the reviewer with the provider's own endpoint, for printing."""
+    return choose_model(reviewer).shown()
 
 
 def model_source(reviewer: Reviewer) -> str:
     if os.environ.get(MODEL_ENV):
         return f"env {MODEL_ENV}"
-    return "agent file" if reviewer.model else "built-in default"
+    used = reviewer.model and choose_model(reviewer).model == reviewer.model
+    return "agent file" if used else "built-in default"
+
+
+def model_notes(reviewer: Reviewer) -> list[str]:
+    """What the model of the agent file means to the client that does not know it."""
+    if not reviewer.model:
+        return []
+    return [
+        f"with {title} as the reviewer, `model: {reviewer.model}` is not used"
+        for harness, title in (("claude", "Claude Code"), ("codex", "Codex"))
+        if _foreign(reviewer.model, harness, False)
+    ]
 
 
 # -- what `live-agent-review reviewers` prints -------------------------------------
@@ -494,7 +570,6 @@ description: >-
   Serves Live Agent Review: checks the work of the working agent as it goes.
   No need to call it as a subagent.
 tools: Read, Grep, Glob
-model: sonnet
 ---
 - Check that every change has a test that fails without it.
 - Flag anything that touches authentication or payments.
@@ -506,6 +581,8 @@ SAMPLE_NOTES = [
     "The text under the header is added to the review request. Only name, model, "
     "skills and that text are used; tools and the other fields are not applied "
     "(a reviewer only reads).",
+    "Without `model` the file works with both reviewers, Claude Code and Codex. A "
+    "model you add there is used only by the one it belongs to.",
     "To give it skills add `skills: [my-skill]` to the header. A skill that needs a "
     "shell or `allowed-tools` will not load (the reviewer only reads); the refusal "
     "shows in `permission_denials` of its row in reviews.jsonl.",
@@ -532,6 +609,7 @@ def describe(found: Sequence[Reviewer]) -> list[str]:
             f"  file: {reviewer.path or 'built-in'}"
             + (f" ({reviewer.source})" if reviewer.path else ""),
             f"  model: {effective_model(reviewer)} ({model_source(reviewer)})",
+            *(f"  note: {note}" for note in model_notes(reviewer)),
             f"  skills: {', '.join(reviewer.skills) or '(none)'}",
             "  text: "
             + (
@@ -582,7 +660,8 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         "(the reviewer only reads); the refusal shows in `permission_denials` "
         "of its row in reviews.jsonl.",
         f"  Model: env {MODEL_ENV}, else `model` of the file, else "
-        f"{DEFAULT_MODEL}. A plain model name only.",
+        f"{DEFAULT_MODEL} (Codex: its default model). A plain model name only. A "
+        "model of the other provider in the file is not used.",
         f"  {CONFIG_FILE} (optional, in {repo_root}) only schedules them:",
         f"    [reviewers.{PREFIX}sql]  # the name of the reviewer, as listed above",
         "    enabled = true                # false: never runs",
@@ -620,7 +699,6 @@ def help_text(repo_root: Path, home: Path | None = None) -> list[str]:
         f"    {repo_root}/.claude/agents/{PREFIX}sql.md:",
         "      ---",
         f"      name: {PREFIX}sql",
-        f"      model: {DEFAULT_MODEL}",
         "      ---",
         "      Check SQL for injection: queries built by string concatenation "
         "or formatting of user input.",

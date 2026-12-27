@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -313,7 +315,7 @@ def test_extend_review_lock_writes_the_deadline_and_keeps_the_rest(
     assert store.acquire_review_lock("s1", lock_with())
     assert store.extend_review_lock("s1", "r1", 1600.0) is True
     got = store.read_review_lock("s1")
-    assert got == {**lock_with(), "deadline": 1600.0}
+    assert got == {**lock_with(), "deadline": 1600.0, "pid": os.getpid()}
     assert store.extend_review_lock("s1", "r1", 1700.0) is True
     assert (store.read_review_lock("s1") or {})["deadline"] == 1700.0
     leftovers = [p.name for p in session_dir(tmp_path).iterdir()]
@@ -414,3 +416,22 @@ def test_a_stale_lock_row_keeps_the_turn_of_its_lock(tmp_path: Path) -> None:
     assert store.reclaim_stale_lock("s1")
     row = store.last_review("s1")
     assert row is not None and row["turn"] == "p1"
+
+
+def test_a_lock_is_abandoned_as_soon_as_its_process_is_gone(tmp_path: Path) -> None:
+    done = subprocess.Popen([sys.executable, "-c", ""])
+    done.wait()
+    store = Store(tmp_path)
+    lock = {"review_id": "r1", "deadline": time.time() + 300}
+    assert store.lock_is_stale("s1", {**lock, "pid": done.pid})
+    # Its number may mean another process where a `cli` review was started.
+    assert not store.lock_is_stale("s1", {**lock, "pid": done.pid, "source": "cli"})
+    for alive in (os.getpid(), os.getppid(), None, "1", True, 0, -1):
+        assert not store.lock_is_stale("s1", {**lock, "pid": alive})
+
+
+def test_the_review_process_names_itself_in_its_lock(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    assert store.acquire_review_lock("s1", {"review_id": "r1"})
+    assert store.extend_review_lock("s1", "r1", time.time() + 5)
+    assert (store.read_review_lock("s1") or {})["pid"] == os.getpid()
