@@ -472,7 +472,7 @@ claude plugin uninstall live-agent-review@live-agent-review --scope local   # th
 claude plugin marketplace remove live-agent-review
 ```
 
-The Codex plugin:
+The Codex plugin. To pause it in one project, run `uvx live-agent-review@latest disable` there (`enable` turns it on again). To remove it:
 
 ```sh
 codex plugin remove live-agent-review@live-agent-review
