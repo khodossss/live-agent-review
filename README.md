@@ -18,6 +18,19 @@ Live Agent Review runs a second AI agent alongside Claude Code or Codex. While o
 
 <p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#cost">Cost</a> · <a href="#privacy-and-limitations">Privacy</a> · <a href="https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md">Guide</a></p>
 
+**One system, two parts:**
+
+<table>
+<tr>
+<td align="center" width="80"><a href="https://github.com/khodossss/live-agent-review"><img src="https://raw.githubusercontent.com/khodossss/live-agent-review/master/docs/img/projects/live-agent-review.svg" width="48" height="48" alt=""></a></td>
+<td><b><a href="https://github.com/khodossss/live-agent-review">Live Agent Review</a></b> <img src="https://raw.githubusercontent.com/khodossss/live-agent-review/master/docs/img/you-are-here.svg" width="106" height="24" align="absmiddle" alt="You are here"><br><b>When and how to review.</b><br>Works out of the box with a built-in reviewer.</td>
+</tr>
+<tr>
+<td align="center" width="80"><a href="https://github.com/khodossss/live-agent-review-profile"><img src="https://raw.githubusercontent.com/khodossss/live-agent-review/master/docs/img/projects/live-agent-review-profile.svg" width="48" height="48" alt=""></a></td>
+<td><b><a href="https://github.com/khodossss/live-agent-review-profile">Live Agent Review Profile</a></b> (optional)<br><b>What to look for.</b><br>A ready-made set of instructions. Use it as is, change it or write your own.</td>
+</tr>
+</table>
+
 ## Demo
 
 <p align="center"><a href="https://github.com/khodossss/live-agent-review/blob/master/docs/demo.md"><picture>
