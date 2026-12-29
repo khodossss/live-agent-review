@@ -319,7 +319,7 @@ New-Item -ItemType Directory -Force .claude\agents | Out-Null
 Invoke-WebRequest -UseBasicParsing -OutFile .claude\agents\live-agent-review.md https://raw.githubusercontent.com/khodossss/live-agent-review-profile/master/src/live_agent_review_profile/live-agent-review.md
 ```
 
-`live-agent-review reviewers` then names the file. Delete it to go back to the built-in reviewer.
+`uvx live-agent-review@latest reviewers` then names the file. Delete it to go back to the built-in reviewer.
 
 ### Several reviewers
 
