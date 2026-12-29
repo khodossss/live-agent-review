@@ -1,11 +1,6 @@
 # The full demo
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="img/demo-still.png">
-  <img src="img/demo.gif" width="100%" alt="One order was charged three times, $59.97. While a Codex agent writes code, a second agent reports the duplicate charge. The first agent fixes it: one charge, $19.99, 6 of 6 tests passed, no new commits.">
-</picture>
-
-**[▶ Watch the full video](img/demo.mp4)** (MP4, 36 seconds, 1.6 MB)
+https://github.com/user-attachments/assets/3104dba2-db2f-4ed5-9ae7-407b54d9a997
 
 A Codex agent gets an ordinary task: copy three modules from another team, then write four new files. One of the copied modules has a payment error. While the agent writes on, a second, read-only agent reports it. The first agent checks the finding, fixes the code and tests the fix.
 
