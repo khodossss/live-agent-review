@@ -3194,10 +3194,12 @@ def test_a_held_file_does_not_hold_up_the_other_changes(
     assert held not in readable.split("## ")[0]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="files are locked by their share mode")
 def test_a_file_really_held_by_another_program(repo: Path, fake: Path) -> None:
     import ctypes
 
+    # Not `skipif`: mypy on Linux must not look for WinDLL.
+    if sys.platform != "win32":
+        pytest.skip("files are locked by their share mode")
     store = standard_window(repo)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.restype = ctypes.c_void_p
