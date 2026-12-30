@@ -33,8 +33,9 @@ What bounds it:
 
 A reviewer that fails frees the lock, and the wait is over. So it is when the
 review process died: its lock is taken away and the review recorded as failed
-(`Store.lock_is_stale`). Only one that died before it took its lock over, or
-hangs, holds the turn to the limit.
+(`Store.lock_is_stale`), also when it died before it took its lock over, or when
+the hook that asked for it was killed before it could start one (a few seconds
+later then). Only a review that hangs holds the turn to the limit.
 
 Row of `turn_ends.jsonl` (`Store.append_turn_end`), one per `Stop` of such a
 session: {"event_id", "turn", "ts", "waited": seconds, "ended": "idle" (no

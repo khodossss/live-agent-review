@@ -4,6 +4,7 @@ matter of a live session."""
 
 from __future__ import annotations
 
+import codecs
 import io
 import json
 import os
@@ -61,6 +62,7 @@ def call(
     capsys: pytest.CaptureFixture[str],
     cwd: Path,
     event: str = "UserPromptSubmit",
+    mark: bytes = b"",
 ) -> Any:
     """Run the command `hooks.json` holds for this event, without `uvx`."""
     payload = {
@@ -71,7 +73,7 @@ def call(
         "prompt": "do it",
         "transcript_path": "not-written-yet.jsonl",
     }
-    data = io.BytesIO(json.dumps(payload).encode())
+    data = io.BytesIO(mark + json.dumps(payload).encode())
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(data))
     ours = re.search(r"live_agent_review ([a-z-]+(?: --[a-z]+)*)", command(event))
     assert ours and cli.main(ours[1].split()) == 0
@@ -247,6 +249,14 @@ def test_silent_in_a_review_and_on_bad_input(
     assert call(monkeypatch, capsys, repo, "SessionStart") is None
     assert call(monkeypatch, capsys, repo) is None
     assert not (repo / ".live-agent-review").exists()
+
+
+def test_a_byte_order_mark_before_the_input_changes_nothing(
+    unchosen: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = call(monkeypatch, capsys, unchosen, "SessionStart")
+    marked = call(monkeypatch, capsys, unchosen, "SessionStart", codecs.BOM_UTF8)
+    assert plain and marked == plain
 
 
 def test_ancestors_are_real_programs() -> None:

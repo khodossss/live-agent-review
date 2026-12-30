@@ -156,6 +156,11 @@ To look yourself, run `live-agent-review status` and then `live-agent-review usa
 
 Codex reports a command that runs longer than about 10 seconds only when it has ended and the agent has asked for its result. Agents normally do, and then its changes are reviewed as usual. If the agent ends its turn without asking, changes made by that command after the last reported one get no review.
 
+### Changes that are not seen
+
+- **Inside a submodule or another repository within the project:** a change made by a command gets no review, and `status` does not say so. Changes made with the edit tools are reviewed.
+- **On Windows, when Git is very slow:** if it needs about 10 seconds or more to list the changed files, the client stops the hook, and that step of the agent is not recorded.
+
 ## 3. Look at what was recorded
 
 `live-agent-review status`, or `/live-agent-review:status` in a session, first describes the state of this project:
@@ -166,6 +171,7 @@ Codex reports a command that runs longer than about 10 seconds only when it has 
 | `codex plugin: on here` or `off here` | Whether you enabled the Codex plugin in this project |
 | `hooks for ...` | The settings file with the hooks of `install` |
 | `hook trust` | Codex does not tell other programs whether you trust the hooks, so `status` cannot say it either. Look in `/hooks` of Codex CLI, or in **Settings > Hooks** of the desktop app |
+| `hook errors` | How often a hook broke in this project, and the file with the messages. What the agent did at that moment is not recorded |
 | `reviewer` | Which client reviews and, for Codex, at which provider. `warning: no reviews will run` says what is missing. No request is made to find out, so a missing login shows only when a review fails |
 
 The terminal command does not see the Claude Code plugin. Ask with `/live-agent-review:status` there.
@@ -175,11 +181,14 @@ Then it lists the recorded sessions: `events 41, reviews finished 3, failed 1, f
 | Line | Meaning |
 |---|---|
 | `1 review is running` | Its result is still to come |
-| `reviews failed`, `ended without a result` | The reviewer gave no answer, or its process died |
+| `reviews failed`, `ended without a result` | The changes could not be read, the reviewer gave no answer, or its process died |
 | `last failure` | The reason in words |
 | `skipped at the limit of reviews per turn` | How often the limit stopped a review |
+| `skipped, the files are not in a git repository` | Only such files were changed, and a review needs git |
+| `looking for changed files after a command failed` | `timeout`, `git_failed` or another cause. Files that command changed are found after a later command; if none follows, they are not reviewed |
 | `findings not shown to the agent` | `waiting`: the session ended or has not reached a point to show them. `outdated`: the code changed (at the `place` or in the `file`), or you sent another `prompt`. `repeated`: the same finding was already shown |
 | `reviews with none of their findings shown` | How many, and what they cost |
+| `changed files waiting for the next review` | How many could not be read, and the first one with the reason, such as a file another program holds. The next review takes them again |
 | `changes without a review` | Changes no successful review has seen |
 | `waited for reviews at the end of a turn` | How long one-shot runs were held |
 | `recorded cost` | Calls, tokens and dollars at list prices. Codex reports tokens only |
@@ -190,18 +199,20 @@ Everything stays in `.live-agent-review/sessions/<session id>/` of the project:
 
 | File | Content |
 |---|---|
-| `events.jsonl` | The session's events: prompts, commands, file names, outcomes. No output of tools and no content of files. Text that looks like a key or a password is masked |
+| `events.jsonl` | The session's events: prompts, commands, file names, outcomes, search queries, addresses of opened web pages, to-do items, and the agent's closing message of a turn. No output of tools and no content of files. Text that looks like a key or a password is masked |
 | `reviews.jsonl` | One row per reviewer call: rule, reviewer, status, duration |
 | `findings.jsonl` | The findings: severity, message, evidence, file, lines |
 | `turn_ends.jsonl` | One row per turn end of a one-shot run: how long it waited and why it stopped |
 
-To also keep the requests sent to the reviewer, install with `live-agent-review install --debug`. A plain `live-agent-review install` turns it off again. These files hold the diff, masked like the request itself.
+To also keep the requests sent to the reviewer, install with `live-agent-review install --debug`. A plain `live-agent-review install` turns it off again. **A copy is not the exact request:** it is masked once more, more widely than the diff that is sent. So a secret that is hidden in the copy may have been sent as it is. The first lines of each copy say in how many places at most, and of which kind, something was masked only there. Live Agent Review never writes the request to disk as it was sent. Claude Code does, see below.
 
 Nothing here is deleted automatically. Delete `.live-agent-review/` when you do not need it.
 
+A Claude Code reviewer is a session of Claude Code, which keeps it in `~/.claude/projects/` like any other: the request and the files the reviewer opened. A Codex reviewer leaves no session behind.
+
 ### What a request holds
 
-- The prompts of the session, the recent events and the findings already reported.
+- The prompts of the session, the recent events (what `events.jsonl` holds) and the findings already reported.
 - The diff of the changed files, with new files in whole, up to 200,000 characters.
 - The names of the changed files, and your reviewer file. They are sent as they are.
 - Not in the diff: files that Git ignores, lock files, and files with a name such as `.env`, `*.pem`, `*.key`, `*.tfvars`, `.npmrc`, `credentials*` or `secrets*`.
@@ -209,7 +220,7 @@ Nothing here is deleted automatically. Delete `.live-agent-review/` when you do 
 ### What a reviewer can open
 
 - **A Claude Code reviewer** has the tools Read, Grep and Glob, so it can also open other files of the project.
-- **A Codex reviewer** works from the request. It runs in a temporary directory and a read-only sandbox, without a shell and without your hooks, apps and MCP servers. Codex itself still leaves it a few tools, and which ones depends on its version. In 0.180.0-alpha.5.1 the model could open an image file by its path, search the web through a cache, and start sub-agents. Those make model calls of their own, which the limit of calls per turn does not count. It could not run a command, change a file or read a text file such as `.env`.
+- **A Codex reviewer** works from the request. It runs in a temporary directory and a read-only sandbox, without a shell and without your hooks, apps and MCP servers. Codex itself still leaves it a few tools, and which ones depends on its version. In 0.180.0-alpha.5.1 the model could open an image file by its path and search the web through a cache. It could not start sub-agents: the relay switches them off (`--disable multi_agent`), because their model calls would be in neither the limit of calls per turn nor `usage`. It could not run a command, change a file or read a text file such as `.env`.
 
 ### Secrets
 
@@ -422,7 +433,7 @@ It shows calls, tokens (input, cache write, cache read, output) and dollars at l
 | "is not in a git repository" | Run `git init`, or start Claude Code inside the repository |
 | No sessions are recorded | Check `claude plugin list`: the plugin must be enabled for the directory you started in. After an install run `/reload-plugins` or start a new session. On Windows the hooks need Git Bash |
 | Sessions, but no reviews | A review starts on the rules of section 2, so a turn without code changes has none |
-| "the last review failed" | The line names the reason. `status` counts such reviews and names the last one. In `reviews.jsonl`: `no_claude`, `no_codex`: the reviewer's command did not start. `config`: a mistake in the settings, named in `.live-agent-review/review-errors.log`. `timeout`, `exit_code`: the reviewer ran and gave no answer; such a call counts against the limit of calls per turn |
+| "the last review failed" | The line names the reason. `status` counts such reviews and names the last one. In `reviews.jsonl`: `no_claude`, `no_codex`: the reviewer's command did not start. `config`: a mistake in the settings, named in `.live-agent-review/review-errors.log`. `no_diff`: none of the changes could be read, the line says why; the next review takes these changes again. `timeout`, `exit_code`: the reviewer ran and gave no answer; such a call counts against the limit of calls per turn |
 | Reviews, but no findings | The reviewer found nothing, or its findings were not shown: `status` says why |
 
 ## 7. Update

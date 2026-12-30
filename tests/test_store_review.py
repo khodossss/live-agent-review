@@ -12,7 +12,11 @@ from typing import Any
 import pytest
 
 from live_agent_review.models import Category, Finding, Severity, file_fingerprint
-from live_agent_review.store import STALE_GRACE_SECONDS, Store
+from live_agent_review.store import (
+    NO_NOTE_GRACE_SECONDS,
+    STALE_GRACE_SECONDS,
+    Store,
+)
 
 
 def finding(n: int, session: str = "s1", **kw: object) -> Finding:
@@ -428,6 +432,34 @@ def test_a_lock_is_abandoned_as_soon_as_its_process_is_gone(tmp_path: Path) -> N
     assert not store.lock_is_stale("s1", {**lock, "pid": done.pid, "source": "cli"})
     for alive in (os.getpid(), os.getppid(), None, "1", True, 0, -1):
         assert not store.lock_is_stale("s1", {**lock, "pid": alive})
+
+
+def test_a_start_that_was_cut_off_is_told_from_a_slow_one(tmp_path: Path) -> None:
+    done = subprocess.Popen([sys.executable, "-c", ""])
+    done.wait()
+    store = Store(tmp_path)
+    now = time.time()
+    lock = {"review_id": "r1", "deadline": now + 60, "starter": done.pid}
+    lock["locked_ts"] = now - NO_NOTE_GRACE_SECONDS - 1
+    assert store.acquire_review_lock("s1", lock)
+    # The hook is still at work, or a version before 0.2.1 wrote the lock.
+    assert not store.lock_is_stale("s1", {**lock, "starter": os.getpid()})
+    assert not store.lock_is_stale("s1", {**lock, "starter": None})
+    # It was killed a moment ago: the review may have been started unnoted.
+    assert not store.lock_is_stale("s1", {**lock, "locked_ts": now})
+    # The hook is gone, and the note is of an earlier review, or there is none.
+    assert store.lock_is_stale("s1", lock)
+    store.note_start("s1", "r0", os.getpid())
+    assert store.lock_is_stale("s1", lock)
+    # It did start the review: that one is slow, or has died, or took over.
+    store.note_start("s1", "r1", os.getpid())
+    assert not store.lock_is_stale("s1", lock)
+    store.note_start("s1", "r1", done.pid)
+    assert store.lock_is_stale("s1", lock)
+    # Whoever started it: at the end of a turn that is the hook that waits.
+    assert store.lock_is_stale("s1", {**lock, "starter": os.getpid(), "locked_ts": now})
+    assert not store.lock_is_stale("s1", {**lock, "pid": os.getpid()})
+    assert [p.name for p in store.session_dir("s1").iterdir() if "tmp" in p.name] == []
 
 
 def test_the_review_process_names_itself_in_its_lock(tmp_path: Path) -> None:

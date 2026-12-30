@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import sys
 import threading
 from collections.abc import Callable
@@ -250,6 +252,18 @@ def test_maybe_start_spawns_once_and_writes_the_lock(
     # the lock is live: a second call neither reads the journal nor spawns
     triggers.maybe_start_review(store, "s1", trigger)
     assert len(spawned) == 1
+
+
+def test_the_starter_names_itself_and_the_process_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(triggers, "spawn_review", lambda *a: 4321)
+    store = Store(tmp_path)
+    triggers.maybe_start_review(store, "s1", due_window(store))
+    lock = store.read_review_lock("s1")
+    assert lock is not None and lock["starter"] == os.getpid()
+    note = json.loads((store.session_dir("s1") / "review.start").read_text())
+    assert note == {"review_id": lock["review_id"], "pid": 4321}
 
 
 def test_live_lock_means_the_journal_is_not_read(

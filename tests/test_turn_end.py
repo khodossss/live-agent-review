@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -37,6 +38,7 @@ class Reviews:
         self.findings = 1
         self.dies = False
         self.pid: int | None = None
+        self.gate: threading.Event | None = None
         self.threads: list[threading.Thread] = []
 
     def spawn(self, root: Path, session_id: str, review_id: str) -> None:
@@ -45,8 +47,23 @@ class Reviews:
         self.threads.append(thread)
         thread.start()
 
+    def hold(self) -> None:
+        """The reviews run until `let_go`, however slow the computer is."""
+        self.gate = threading.Event()
+
+    def let_go(self) -> None:
+        assert self.gate is not None
+        self.gate.set()
+        self.join()
+
+    def running(self) -> bool:
+        return self.store.read_review_lock(SID) is not None
+
     def work(self, review_id: str) -> None:
-        time.sleep(self.delay)
+        if self.gate is not None:
+            self.gate.wait(120)
+        else:
+            time.sleep(self.delay)
         if self.pid is not None:
             self.store._rewrite_lock(SID, review_id, pid=self.pid)
         if self.dies:
@@ -75,7 +92,7 @@ class Reviews:
 
     def join(self) -> None:
         for thread in self.threads:
-            thread.join(10)
+            thread.join(60)
 
 
 @pytest.fixture
@@ -96,7 +113,28 @@ def reviews(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Reviews:
     return stand
 
 
-def send(repo: Path, event: str, wait: float | None = 5, **more: Any) -> str:
+@pytest.fixture
+def polls(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The sleeps of the wait at the end of a turn. How long a turn is held is judged
+    by their number: seconds of the clock also measure the load of the computer."""
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        time.sleep(seconds)
+
+    watched = SimpleNamespace(
+        sleep=sleep, time=time.time, perf_counter=time.perf_counter
+    )
+    monkeypatch.setattr(turn_end, "time", watched)
+    return slept
+
+
+# As many sleeps as fit into two seconds: a turn held for nothing goes on after them.
+SOON = int(2 / turn_end.POLL_SECONDS)
+
+
+def send(repo: Path, event: str, wait: float | None = 60, **more: Any) -> str:
     codex = more.pop("codex", False)
     payload = {
         "hook_event_name": event,
@@ -136,7 +174,7 @@ def no_errors(repo: Path) -> bool:
 
 
 def test_the_closing_review_is_waited_for_and_its_finding_holds_the_turn(
-    repo: Path, reviews: Reviews
+    repo: Path, reviews: Reviews, polls: list[float]
 ) -> None:
     edit(repo)
     out = stop(repo)
@@ -144,7 +182,7 @@ def test_the_closing_review_is_waited_for_and_its_finding_holds_the_turn(
     assert len(reviews.started) == 1
     (row,) = rows(repo)
     assert row["ended"] == "finished" and row["held"] is True
-    assert 0.2 < row["waited"] < 5
+    assert row["waited"] > 0.2 and 0 < len(polls) < 25
     assert no_errors(repo)
 
 
@@ -173,46 +211,50 @@ def test_changes_after_the_running_review_get_one_more(
 
 @pytest.mark.parametrize("value", ["1", None])
 def test_a_session_with_a_person_does_not_wait(
-    repo: Path, reviews: Reviews, monkeypatch: pytest.MonkeyPatch, value: str | None
+    repo: Path,
+    reviews: Reviews,
+    polls: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str | None,
 ) -> None:
     if value is None:
         monkeypatch.delenv(turn_end.ATTENDED_ENV)
     else:
         monkeypatch.setenv(turn_end.ATTENDED_ENV, value)
-    reviews.delay = 1
+    reviews.hold()
     edit(repo)
-    began = time.monotonic()
     assert stop(repo) == ""
-    assert time.monotonic() - began < 0.9
+    assert polls == [] and reviews.running()
     assert rows(repo) == []
-    reviews.join()
+    reviews.let_go()
     # The finding waits for the next boundary, as before.
     assert "finding of" in send(repo, "Stop", stop_hook_active=False)
 
 
 def test_hooks_installed_without_a_limit_do_not_wait(
-    repo: Path, reviews: Reviews
+    repo: Path, reviews: Reviews, polls: list[float]
 ) -> None:
     """The harness would cancel them after 10 seconds and drop the output."""
-    reviews.delay = 1
+    reviews.hold()
     edit(repo)
-    began = time.monotonic()
     assert send(repo, "Stop", wait=None, stop_hook_active=False) == ""
-    assert time.monotonic() - began < 0.9
+    assert polls == [] and reviews.running()
+    reviews.let_go()
 
 
 def test_a_slow_review_does_not_hold_the_turn_past_the_limit(
-    repo: Path, reviews: Reviews
+    repo: Path, reviews: Reviews, polls: list[float]
 ) -> None:
-    reviews.delay = 3
+    reviews.hold()
     edit(repo)
     began = time.monotonic()
-    assert send(repo, "Stop", wait=0.5, stop_hook_active=False) == ""
-    assert 0.4 < time.monotonic() - began < 2
+    assert send(repo, "Stop", wait=3, stop_hook_active=False) == ""
+    assert time.monotonic() - began > 2.9 and 0 < len(polls) <= 16
+    assert reviews.running()
     (row,) = rows(repo)
     assert (row["ended"], row["held"]) == ("limit", False)
     assert row["review_id"] == reviews.started[0]
-    reviews.join()
+    reviews.let_go()
     # A resumed session gets it at its first boundary.
     assert "finding of" in stop(repo, prompt_id="turn-2")
 
@@ -225,7 +267,10 @@ def ended_process() -> int:
 
 
 def test_a_review_process_that_died_ends_the_wait_at_once(
-    repo: Path, reviews: Reviews, capsys: pytest.CaptureFixture[str]
+    repo: Path,
+    reviews: Reviews,
+    polls: list[float],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     reviews.dies = True
     reviews.pid = ended_process()
@@ -233,11 +278,50 @@ def test_a_review_process_that_died_ends_the_wait_at_once(
     said = json.loads(stop(repo))  # to the user only, the turn is not held
     assert set(said) == {"systemMessage"} and "without a result" in str(said)
     (row,) = rows(repo)
-    assert row["ended"] == "finished" and row["waited"] < 2
+    assert row["ended"] == "finished" and len(polls) < SOON
     store = Store(repo)
     assert store.read_review_lock(SID) is None
     assert [r["reason"] for r in store.reviews(SID)] == ["stale_lock"]
     assert "ended without a result" in usage_of(repo, capsys, "status")
+
+
+def test_a_hook_killed_before_it_started_the_review_does_not_hold_the_turn(
+    repo: Path,
+    reviews: Reviews,
+    polls: list[float],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    now = time.time() - 10
+    edit(repo)
+    reviews.join()
+    store = Store(repo)
+    last = store.events(SID)[-1].id
+    lock = {"review_id": "cut", "upto": last, "locked_ts": now, "source": "hook"}
+    store.acquire_review_lock(
+        SID, {**lock, "deadline": now + 60, "starter": ended_process()}
+    )
+    assert "ended without a result" in usage_of(repo, capsys, "status")
+    stop(repo)
+    (row,) = rows(repo)
+    assert row["ended"] != "limit" and len(polls) < SOON
+    assert store.read_review_lock(SID) is None
+    assert "stale_lock" in [r.get("reason") for r in store.reviews(SID)]
+
+
+def test_a_review_that_dies_at_its_start_does_not_hold_the_turn(
+    repo: Path,
+    reviews: Reviews,
+    polls: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hook that waits has started it itself, so the starter is alive."""
+    edit(repo)
+    reviews.join()
+    monkeypatch.setattr(triggers, "spawn_review", lambda *a: ended_process())
+    stop(repo)
+    (row,) = rows(repo)
+    assert row["ended"] != "limit" and len(polls) < SOON
+    assert "stale_lock" in [r.get("reason") for r in Store(repo).reviews(SID)]
 
 
 def test_a_dead_review_process_does_not_hold_the_turn_past_the_limit(
@@ -245,16 +329,18 @@ def test_a_dead_review_process_does_not_hold_the_turn_past_the_limit(
 ) -> None:
     reviews.dies = True
     edit(repo)
-    assert send(repo, "Stop", wait=0.6, stop_hook_active=False) == ""
+    assert send(repo, "Stop", wait=3, stop_hook_active=False) == ""
     assert rows(repo)[0]["ended"] == "limit"
     assert len(reviews.started) == 1
 
 
-def test_a_turn_without_changes_is_not_delayed(repo: Path, reviews: Reviews) -> None:
+def test_a_turn_without_changes_is_not_delayed(
+    repo: Path, reviews: Reviews, polls: list[float]
+) -> None:
     run_tests(repo)
     assert stop(repo) == ""
     (row,) = rows(repo)
-    assert row["ended"] == "idle" and row["waited"] < 0.2
+    assert row["ended"] == "idle" and polls == []
 
 
 def test_the_fix_is_reviewed_once_and_then_the_turn_ends(
@@ -279,13 +365,19 @@ def test_the_fix_is_reviewed_once_and_then_the_turn_ends(
     assert len(reviews.started) == 3
 
 
-def test_the_limit_is_one_for_all_holds_of_a_turn(repo: Path, reviews: Reviews) -> None:
-    reviews.delay = 0.8
+def test_the_limit_is_one_for_all_holds_of_a_turn(
+    repo: Path, reviews: Reviews, polls: list[float]
+) -> None:
+    reviews.delay = 1
     edit(repo)
-    assert send(repo, "Stop", wait=1.2, stop_hook_active=False)
+    assert stop(repo)
+    limit = rows(repo)[0]["waited"] + 0.5  # half a second is left for the next hold
+    polls.clear()
+    reviews.hold()
     edit(repo, "x = 5\n")
-    assert send(repo, "Stop", wait=1.2, stop_hook_active=True) == ""
-    assert sum(r["waited"] for r in rows(repo)) < 1.6
+    assert send(repo, "Stop", wait=limit, stop_hook_active=True) == ""
+    assert rows(repo)[1]["ended"] == "limit" and len(polls) <= 3
+    reviews.let_go()
 
 
 def test_a_turn_continued_by_another_hook_is_not_held(
@@ -297,15 +389,18 @@ def test_a_turn_continued_by_another_hook_is_not_held(
 
 
 def test_with_delivery_switched_off_nothing_waits(
-    repo: Path, reviews: Reviews, monkeypatch: pytest.MonkeyPatch
+    repo: Path,
+    reviews: Reviews,
+    polls: list[float],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv(delivery.NO_DELIVERY_ENV, "1")
-    reviews.delay = 1
+    reviews.hold()
     edit(repo)
-    began = time.monotonic()
     assert stop(repo) == ""
-    assert time.monotonic() - began < 0.9
+    assert polls == [] and reviews.running()
     assert rows(repo) == []
+    reviews.let_go()
 
 
 def test_a_failure_while_waiting_lets_the_turn_end(
@@ -393,12 +488,12 @@ def usage_of(repo: Path, capsys: pytest.CaptureFixture[str], *words: str) -> str
 def test_status_and_usage_name_what_did_not_arrive(
     repo: Path, reviews: Reviews, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    reviews.delay = 1
+    reviews.hold()
     edit(repo)
-    send(repo, "Stop", wait=0.3, stop_hook_active=False)
+    send(repo, "Stop", wait=3, stop_hook_active=False)
     out = usage_of(repo, capsys, "status")
     assert "1 review is running" in out
-    reviews.join()
+    reviews.let_go()
     out = usage_of(repo, capsys, "status")
     assert "findings not shown to the agent: 1 waiting" in out
     assert "$0.10 of $0.10" in out
@@ -412,7 +507,7 @@ def test_status_names_a_review_that_died(
 ) -> None:
     reviews.dies = True
     edit(repo)
-    send(repo, "Stop", wait=0.2, stop_hook_active=False)
+    send(repo, "Stop", wait=3, stop_hook_active=False)
     store = Store(repo)
     store.extend_review_lock(SID, reviews.started[0], time.time() - 1000)
     assert "1 review ended without a result" in usage_of(repo, capsys, "status")

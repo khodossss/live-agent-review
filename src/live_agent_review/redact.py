@@ -87,46 +87,61 @@ _HEX = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])")
 _BASE64 = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}")
 
 
+_MARK = re.compile(r"\[redacted:[a-z0-9-]+\]")
+_ESCAPED = re.compile(r"\\[nrt]")
+
+
 def _mask(kind: str) -> str:
     return f"[redacted:{kind}]"
 
 
-def _bearer(m: Match[str]) -> str:
+def _is_bearer(m: Match[str]) -> bool:
     token = m.group(3)
-    if m.group(1) == "Basic" and not any(c.isdigit() or c in "+/=" for c in token):
-        return m.group(0)
-    return f"{m.group(1)}{m.group(2)}{_mask('bearer')}"
+    return m.group(1) != "Basic" or any(c.isdigit() or c in "+/=" for c in token)
 
 
-def _base64(m: Match[str]) -> str:
-    s = m.group(0)
+def _is_base64(s: str) -> bool:
     mixed = (
         any(c.islower() for c in s)
         and any(c.isupper() for c in s)
         and any(c.isdigit() for c in s)
     )
-    if not mixed or s.count("/") > 2:
-        return s
-    return _mask("base64")
+    return mixed and s.count("/") <= 2
 
 
 def redact(text: str) -> str:
-    text = _PEM.sub(_mask("pem"), text)
-    text = _URL_PASSWORD.sub(lambda m: f"{m.group(1)}:{_mask('url-password')}", text)
-    text = _BEARER.sub(_bearer, text)
-    text = _FLAG.sub(
-        lambda m: m.group(0)[: m.start(1) - m.start(0)] + _mask("secret"), text
+    return redact_counted(text)[0]
+
+
+def redact_counted(text: str) -> tuple[str, Counter[str]]:
+    """`redact`, and how many places of each kind it hid, never too few. A value that
+    is nothing but marks of an earlier masking, such as `token=[redacted:token]`, may
+    get another mark and is not counted; `token: Bearer x` counts twice."""
+    found: Counter[str] = Counter()
+
+    def mask(kind: str, m: Match[str], group: int = 0) -> str:
+        """The match with `group`, its last part, replaced by a mark."""
+        hidden = m.group(group)
+        rest = _MARK.sub("", hidden)
+        # In JSON a line end is `\\n` in letters.
+        if rest == hidden or _ESCAPED.sub("", rest).strip("\"' \t.,;:)}]\\"):
+            found[kind] += 1
+        return m.group(0)[: m.start(group) - m.start(0)] + _mask(kind)
+
+    text = _PEM.sub(lambda m: mask("pem", m), text)
+    text = _URL_PASSWORD.sub(lambda m: mask("url-password", m, 2), text)
+    text = _BEARER.sub(
+        lambda m: mask("bearer", m, 3) if _is_bearer(m) else m.group(0), text
     )
-    text = _USER.sub(
-        lambda m: m.group(0)[: m.start(1) - m.start(0)] + _mask("secret"), text
+    text = _FLAG.sub(lambda m: mask("secret", m, 1), text)
+    text = _USER.sub(lambda m: mask("secret", m, 1), text)
+    text = _PAIR.sub(lambda m: mask("secret", m, 2), text)
+    text = _PREFIXED.sub(lambda m: mask("token", m), text)
+    text = _HEX.sub(lambda m: mask("hex", m), text)
+    text = _BASE64.sub(
+        lambda m: mask("base64", m) if _is_base64(m.group(0)) else m.group(0), text
     )
-    text = _PAIR.sub(
-        lambda m: m.group(0)[: m.start(2) - m.start(0)] + _mask("secret"), text
-    )
-    text = _PREFIXED.sub(_mask("token"), text)
-    text = _HEX.sub(_mask("hex"), text)
-    text = _BASE64.sub(_base64, text)
-    return text
+    return text, found
 
 
 # -- code on its way to the reviewer -------------------------------------------

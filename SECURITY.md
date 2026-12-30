@@ -9,7 +9,7 @@ Please report it in private, not in a public issue:
 
 Only the maintainer sees the report. **Leave out real keys, tokens and private code**: a made-up example is enough. If the button is missing, open an issue that only asks for a private contact, without details.
 
-This is a small project without a guaranteed response time or a bounty. A fix comes out as a new version with a note in the [changelog](CHANGELOG.md).
+This is a small project without a guaranteed response time or a bounty.
 
 ## Supported versions
 
@@ -31,7 +31,7 @@ A secret of a form that the guide does not list is a known limit. A new pattern 
 - **It keeps to one provider.** A Codex reviewer uses the provider and address your session started with. When they are not certain, no review runs.
 - **It masks common forms of secrets** in the request and in its records, before they are sent or written.
 - **It leaves out** files that Git ignores and files with names such as `.env` or `*.pem`.
-- **The reviewer only reads.** A Claude Code reviewer has the tools Read, Grep and Glob. A Codex reviewer runs without a shell, without your hooks, apps and MCP servers, and in a read-only sandbox. It is not without tools: Codex itself leaves it a few, such as opening an image file or starting a sub-agent. The [guide](docs/guide.md#what-a-reviewer-can-open) names them.
+- **The reviewer only reads.** A Claude Code reviewer has the tools Read, Grep and Glob. A Codex reviewer runs without a shell, without your hooks, apps and MCP servers, and in a read-only sandbox. It is not without tools: Codex itself leaves it a few, such as opening an image file. Its sub-agents are switched off with the setting Codex has for them. The [guide](docs/guide.md#what-a-reviewer-can-open) names them.
 
 ## What it does not do
 

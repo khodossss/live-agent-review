@@ -6,12 +6,23 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from live_agent_review import cli, redact, review, reviewers, triggers
+from live_agent_review import (
+    cli,
+    hook,
+    notices,
+    outcomes,
+    redact,
+    review,
+    reviewers,
+    triggers,
+)
 from live_agent_review.capture import event_from_payload
 from live_agent_review.delivery import staleness
 from live_agent_review.models import (
@@ -21,7 +32,16 @@ from live_agent_review.models import (
     file_fingerprint,
     line_hashes,
 )
-from live_agent_review.store import START_GRACE_SECONDS, Store
+from live_agent_review.store import (
+    START_GRACE_SECONDS,
+    Store,
+    boundary_of,
+    judged_to,
+)
+
+# The limit of a review whose fake reviewer hangs, in seconds. It has to outlast git
+# and the start of the fake on a busy machine: over 4 s were seen for the start alone.
+HANGS = "15"
 
 FAKE = """\
 import json
@@ -396,7 +416,7 @@ def test_timeout_kills_the_reviewer(
 ) -> None:
     store = standard_window(repo)
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "5")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", HANGS)
     rid = take_lock(store, "e5")
     assert review.run(repo, "s1", rid) == 1
     row = last_row(store)
@@ -521,7 +541,7 @@ def test_no_git_means_no_diff_and_a_skip(tmp_path: Path, fake: Path) -> None:
     journal(store, edit_event(1, root / "a.py"), ev(2, EventType.TURN_FINISHED))
     rid = take_lock(store, "e2")
     assert review.run(root, "s1", rid) == 0
-    assert last_row(store)["reason"] == "empty"
+    assert last_row(store)["reason"] == "no_repo"
 
 
 def test_lock_that_is_not_ours_ends_with_code_one(repo: Path, fake: Path) -> None:
@@ -827,7 +847,7 @@ def test_only_a_started_model_call_counts_against_the_cap(
     assert triggers.counts_against_cap(row)
 
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", HANGS)
     rid = take_lock(store, "e5", boundary="e1")
     assert review.run(repo, "s1", rid) == 1
     row = last_row(store)
@@ -985,9 +1005,45 @@ def test_debug_mode_saves_the_request_as_sent_with_secrets_masked(
     assert secret not in sent and "+KEY = " in sent
     text = saved.read_text(encoding="utf-8")
     assert secret not in text
-    assert text == redact.redact(sent)
+    head, _, copy = text.partition("\n\n")
+    assert copy == redact.redact(sent)
+    assert "not the exact request" in head
     row = last_row(store)
     assert row["request_saved"] is True
+
+
+def test_a_debug_copy_names_what_only_it_hides() -> None:
+    sent = 'admin_password = "sunshine"\ntoken=[redacted:token]\n'
+    head, _, copy = review.debug_copy(sent).partition("\n\n")
+    assert "sunshine" not in head + copy
+    assert "Masked only in this copy: secret 1." in head
+    assert "Masked only in this copy: nothing more." in review.debug_copy("x = 1")
+    # What a wider mask swallows is told apart from a mark that only changed.
+    pem = "-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----"
+    for text, counted in {
+        'auth_token = "sunshine flower [redacted:token] and more"': "secret 1",
+        f'admin_password = "sunshine"\n{pem}': "pem 1, secret 1",
+        'a_password = "sunshine"\nb_key = "[redacted:hex][redacted:hex]"': "secret 1",
+        "--api-key=[redacted:token], url://u:[redacted:url-password]@h": "nothing more",
+        '{"prompt":"token=[redacted:secret]\\n"} key=[redacted:hex].': "nothing more",
+    }.items():
+        assert f"only in this copy: {counted}." in review.debug_copy(text), text
+
+
+def test_a_secret_masked_only_in_the_debug_copy_is_not_written(
+    repo: Path, fake: Path
+) -> None:
+    debug_on(repo)
+    store = standard_window(repo)
+    (repo / "a.py").write_text('admin_password = "sunshine"\n', encoding="utf-8")
+    rid = take_lock(store, "e5")
+    assert review.run(repo, "s1", rid) == 0
+    assert "sunshine" in request_text(fake)  # the narrow mask of the diff
+    saved = saved_requests(repo) / f"{rid}.default.txt"
+    assert "Masked only in this copy: secret 1." in saved.read_text(encoding="utf-8")
+    for path in (repo / ".live-agent-review").rglob("*"):
+        if path.is_file():
+            assert b"sunshine" not in path.read_bytes()
 
 
 def test_without_the_mark_no_request_is_stored_anywhere(repo: Path, fake: Path) -> None:
@@ -1557,7 +1613,8 @@ def test_debug_keeps_one_request_per_reviewer(repo: Path, fake: Path) -> None:
     ]
     sent = all_requests(fake)
     saved = (folder / f"{rid}.live-agent-review-sec.txt").read_text(encoding="utf-8")
-    assert saved == redact.redact(sent[1])
+    assert saved == review.debug_copy(sent[1])
+    assert saved.endswith(redact.redact(sent[1]))
     assert "Reviewer instructions" in saved
     assert [r["request_saved"] for r in all_rows(store)] == [True, True]
 
@@ -1692,7 +1749,7 @@ def test_the_exhausted_deadline_fails_the_rest_without_a_call(
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", HANGS)
     monkeypatch.setattr(Store, "extend_review_lock", lambda *a, **k: False)
     assert review.run(repo, "s1", rid) == 1
     rows = all_rows(store)
@@ -1792,7 +1849,7 @@ def test_a_call_that_missed_its_deadline_keeps_no_request(
     store = standard_window(repo)
     rid = take_lock(store, "e5")
     monkeypatch.setenv("FAKE_MODE", "sleep")
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "3")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", HANGS)
     monkeypatch.setattr(Store, "extend_review_lock", lambda *a, **k: False)
     assert review.run(repo, "s1", rid) == 1
     rows = all_rows(store)
@@ -2173,7 +2230,7 @@ def test_a_shell_event_file_in_a_sibling_linked_copy_is_in_its_group_and_added(
     ]
     journal(store, *events)
     copies, outside = review._gather(
-        events[1:], repo, review._Deadline(time.time() + 60)
+        review._changed(events[1:], repo), review._Deadline(time.time() + 60), {}
     )
     assert copies == {sibling: [sibling / "a.py", sibling / "made.py"]}
     assert outside == []
@@ -2398,6 +2455,8 @@ def test_codex_review(
     call = json.loads((fake / "call.json").read_text())
     args = call["argv"]
     assert args[0] == "exec" and args[-1] == "-" and "read-only" in args
+    off = {args[i + 1] for i, arg in enumerate(args) if arg == "--disable"}
+    assert off == {"hooks", "apps", "shell_tool", "multi_agent"}
     assert "--add-dir" not in args and "--model" not in args
     assert call["reviewer"] == "1" and not Path(call["cwd"]).exists()
     assert len(store.findings("s1")) == int(reason is None)
@@ -2583,7 +2642,8 @@ def test_a_failed_cleanup_never_replaces_the_result(
     use_codex(monkeypatch)
     never_removed(monkeypatch)
     monkeypatch.setenv("FAKE_MODE", mode)
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "4" if reason else "60")
+    limit = HANGS if mode == "sleep" else "60"
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", limit)
     review.run(repo, "s1", take_lock(store, "e5"))
     row = last_row(store)
     assert (row["outcome"], row["reason"], row["call"]) == (outcome, reason, state)
@@ -2599,7 +2659,8 @@ def test_the_cap_holds_when_calls_fail(
     never_removed(monkeypatch)
     monkeypatch.setenv("FAKE_MODE", mode)
     monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
-    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", "4")
+    limit = HANGS if mode == "sleep" else "60"
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_REVIEW_TIMEOUT", limit)
     monkeypatch.setattr(
         triggers, "spawn_review", lambda root, sid, rid: review.run(root, sid, rid)
     )
@@ -2864,3 +2925,581 @@ def test_a_failed_claude_says_why(repo: Path) -> None:
         review._read_answer(1, json.dumps(answer), "", info)
     assert info["detail"] == "Invalid API key"
     assert review._error_text("no json") is None
+
+
+# -- a failure to read the changes is a failed review, never "nothing changed" --
+
+HOW = ["start", "code", "time"]
+
+
+def break_git(
+    monkeypatch: pytest.MonkeyPatch, command: str, how: str = "code", skip: int = 0
+) -> None:
+    """The git call `command` (its words in a row) fails, after `skip` good ones."""
+    real = subprocess.run
+    words = command.split()
+    seen = 0
+
+    def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal seen
+        called = [str(a) for a in argv]
+        hit = called[0] == "git" and any(
+            called[n : n + len(words)] == words for n in range(len(called))
+        )
+        if hit:
+            seen += 1
+        if not hit or seen <= skip:
+            return real(argv, *args, **kwargs)
+        if how == "start":
+            raise FileNotFoundError(2, "no such program", "git")
+        if how == "time":
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 1))
+        return subprocess.CompletedProcess(argv, 128, b"", b"fatal: broken object\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def failed_review(repo: Path, store: Store, fake: Path) -> dict[str, Any]:
+    assert review.run(repo, "s1", take_lock(store, "e5")) == 1
+    row = last_row(store)
+    assert (row["outcome"], row["reason"]) == ("failed", "no_diff")
+    assert row["model_called"] is False
+    assert not (fake / "call.json").exists()
+    return row
+
+
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rev-parse --show-toplevel",
+        "check-ignore",
+        "rev-parse --verify",
+        "rev-list",
+        "diff",
+        "ls-files",
+    ],
+)
+def test_a_git_failure_is_a_failed_review(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, command: str, how: str
+) -> None:
+    store = standard_window(repo)
+    break_git(monkeypatch, command, how)
+    row = failed_review(repo, store, fake)
+    assert f"git {command.split()[0]}" in row["detail"]
+    if how == "code":
+        assert "128" in row["detail"] and "broken object" in row["detail"]
+    log = (repo / ".live-agent-review" / "review-errors.log").read_text("utf-8")
+    assert f"git {command.split()[0]}" in log
+
+
+def test_a_missing_object_costs_only_its_own_file(repo: Path, fake: Path) -> None:
+    store = standard_window(repo)
+    blob = git(repo, "rev-parse", "HEAD:a.py").strip()
+    path = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    path.chmod(0o666)
+    path.unlink()
+    row = partial_review(repo, store, "a.py")
+    assert "git diff" in row["unread"][0]["why"]
+    assert "+++ b/b.py" in request_text(fake)
+
+
+def test_the_line_counts_of_generated_files_do_not_vanish(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(repo)
+    (repo / "uv.lock").write_text("a\n", encoding="utf-8")
+    journal(store, edit_event(4, repo / "uv.lock"), ev(5, EventType.TURN_FINISHED))
+    break_git(monkeypatch, "--numstat")
+    failed_review(repo, store, fake)
+
+
+def test_a_process_review_does_not_hide_a_git_failure(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    break_git(monkeypatch, "diff")
+    assert review.run(repo, "s1", take_lock(store, "e5", rule="R4")) == 1
+    assert last_row(store)["reason"] == "no_diff"
+    assert not (fake / "call.json").exists()
+
+
+def test_the_next_review_takes_the_unread_changes(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    with monkeypatch.context() as patch:
+        break_git(patch, "diff")
+        failed_review(repo, store, fake)
+    rows = store.reviews("s1")
+    assert (boundary_of(rows), judged_to(rows)) == (None, "e5")
+    journal(store, ev(6, EventType.TURN_FINISHED))
+    rid = take_lock(store, "e6", boundary=boundary_of(rows))
+    assert review.run(repo, "s1", rid) == 0
+    assert "+x = 2" in request_text(fake)
+    assert outcomes.uncovered(store.events("s1"), store.reviews("s1"), None) == []
+
+
+def test_status_shows_the_git_failure_and_the_unreviewed_changes(
+    repo: Path,
+    fake: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    store = standard_window(repo)
+    with monkeypatch.context() as patch:
+        break_git(patch, "diff")
+        failed_review(repo, store, fake)
+    monkeypatch.chdir(repo)
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "reviews failed: no_diff 1" in out
+    assert "last failure: the changes could not be read" in out
+    assert "broken object" in out
+    assert "changes without a review: 3" in out
+    told = notices.failure(store, ev(6, EventType.TURN_FINISHED))
+    assert told is not None and "the changes could not be read" in told
+
+
+def test_a_repository_without_commits_is_no_failure(tmp_path: Path, fake: Path) -> None:
+    root = tmp_path / "young"
+    root.mkdir()
+    git(root, "init", "-q")
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    store = Store(root)
+    journal(store, edit_event(1, root / "a.py"), ev(2, EventType.TURN_FINISHED))
+    assert review.run(root, "s1", take_lock(store, "e2")) == 0
+    assert last_row(store)["outcome"] == "ok"
+    assert "+x = 1" in request_text(fake)
+
+
+def test_a_file_inside_the_git_directory_is_no_failure(repo: Path, fake: Path) -> None:
+    store = Store(repo)
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    script = repo / ".git" / "hooks" / "pre-commit"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+    journal(
+        store,
+        edit_event(1, repo / "a.py"),
+        edit_event(2, script),
+        ev(3, EventType.TURN_FINISHED),
+    )
+    assert review.run(repo, "s1", take_lock(store, "e3")) == 0
+    assert "+x = 2" in request_text(fake)
+
+
+def test_measurement_gets_the_failure_and_not_an_empty_diff(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    break_git(monkeypatch, "diff")
+    with pytest.raises(review.DiffError, match="broken object"):
+        review.working_copy_diff(repo, [repo / "a.py"], 4e9)
+
+
+def test_changes_outside_a_repository_are_not_called_no_changes(
+    tmp_path: Path, fake: Path
+) -> None:
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    store = Store(root)
+    journal(store, edit_event(1, root / "a.py"), ev(2, EventType.TURN_FINISHED))
+    assert review.run(root, "s1", take_lock(store, "e2")) == 0
+    row = last_row(store)
+    assert (row["outcome"], row["reason"]) == ("skipped", "no_repo")
+    summary = outcomes.summary(store, "s1")
+    assert "skipped, the files are not in a git repository: 1" in summary
+    assert "changes without a review: 1" in summary
+
+
+def test_status_counts_the_failed_looks_for_changed_files(repo: Path) -> None:
+    store = Store(repo)
+    for n, error in enumerate(["timeout", "git_failed", "timeout"], 1):
+        journal(
+            store,
+            ev(n, EventType.TOOL_COMPLETED, tool="Bash", worktree_error=error),
+        )
+    assert (
+        "looking for changed files after a command failed: timeout 2, git_failed 1"
+        in outcomes.summary(store, "s1")
+    )
+
+
+def test_status_names_the_errors_of_the_hooks(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo))
+    monkeypatch.chdir(repo)
+    assert cli.main(["status"]) == 0
+    assert "hook errors" not in capsys.readouterr().out
+    assert hook.run(StringIO("[]"), StringIO()) == 0
+    assert hook.run(StringIO(json.dumps([1])), StringIO()) == 0
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "hook errors: 2, last " in out and "hook-errors.log" in out
+
+
+# -- one path that cannot be read does not hold up the others --
+
+
+def hold(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Another program holds these files: neither git nor Python can read them."""
+    real_open, real_run = Path.open, subprocess.run
+
+    def locked(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name in names:
+            raise PermissionError(13, "held", str(self))
+        return real_open(self, *args, **kwargs)
+
+    def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        called = [str(a) for a in argv]
+        held = [a for a in called if a.rsplit("/", 1)[-1] in names]
+        if called[0] == "git" and "diff" in called and held:
+            said = f"fatal: cannot hash {held[0]}\n".encode()
+            return subprocess.CompletedProcess(argv, 128, b"", said)
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", locked)
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def unread_in(store: Store) -> list[str]:
+    return [Path(u["file"]).name for u in last_row(store)["unread"]]
+
+
+def partial_review(repo: Path, store: Store, *unread: str) -> dict[str, Any]:
+    """The review of the window up to e5 goes on without the files `unread`."""
+    assert review.run(repo, "s1", take_lock(store, "e5")) == 0
+    row = last_row(store)
+    assert row["outcome"] == "ok" and row["model_called"] is True
+    assert unread_in(store) == list(unread)
+    return row
+
+
+@pytest.mark.parametrize("held", ["a.py", "b.py"])
+def test_a_held_file_does_not_hold_up_the_other_changes(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    store = standard_window(repo)  # a.py is known to git, b.py is new
+    hold(monkeypatch, held)
+    row = partial_review(repo, store, held)
+    assert held in row["unread"][0]["why"]
+    request = request_text(fake)
+    other = "b.py" if held == "a.py" else "a.py"
+    assert f"+++ b/{other}" in request and f"+++ b/{held}" not in request
+    assert f"{held} (changed, but it could not be read" in request
+    readable = request.split("## Changed files you can read with Read")[1]
+    assert held not in readable.split("## ")[0]
+
+
+def test_a_file_really_held_by_another_program(repo: Path, fake: Path) -> None:
+    import ctypes
+
+    # Not `skipif`: mypy on Linux must not look for WinDLL.
+    if sys.platform != "win32":
+        pytest.skip("files are locked by their share mode")
+    store = standard_window(repo)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handles = [
+        kernel.CreateFileW(str(repo / name), 0x80000000, 0, None, 3, 0, None)
+        for name in ("a.py", "b.py")
+    ]
+    try:
+        journal(store, edit_event(6, repo / "c.py"))
+        (repo / "c.py").write_text("z = 3\n", encoding="utf-8")
+        assert review.run(repo, "s1", take_lock(store, "e6")) == 0
+    finally:
+        for handle in handles:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+    assert sorted(unread_in(store)) == ["a.py", "b.py"]
+    assert "+z = 3" in request_text(fake)
+
+
+def test_a_held_file_is_taken_by_the_next_review(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    with monkeypatch.context() as patch:
+        hold(patch, "b.py")
+        partial_review(repo, store, "b.py")
+    rows = store.reviews("s1")
+    assert boundary_of(rows) == "e5"  # what was read is not reviewed again
+    (repo / "c.py").write_text("z = 3\n", encoding="utf-8")
+    journal(store, edit_event(6, repo / "c.py"), ev(7, EventType.TURN_FINISHED))
+    assert review.run(repo, "s1", take_lock(store, "e7", boundary="e5")) == 0
+    request = request_text(fake)
+    assert "+++ b/b.py" in request and "+z = 3" in request
+    assert unread_in(store) == []
+
+
+def test_a_file_held_for_good_is_no_failure_of_later_reviews(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    hold(monkeypatch, "b.py")
+    partial_review(repo, store, "b.py")
+    (repo / ".gitignore").write_text(".live-agent-review/\nc.log\n", encoding="utf-8")
+    (repo / "c.log").write_text("z\n", encoding="utf-8")
+    journal(store, edit_event(6, repo / "c.log"), ev(7, EventType.TURN_FINISHED))
+    assert review.run(repo, "s1", take_lock(store, "e7", boundary="e5")) == 0
+    row = last_row(store)
+    assert (row["outcome"], row["reason"]) == ("skipped", "empty")
+    assert unread_in(store) == ["b.py"]  # still known, and still in `status`
+    # Still judged from the window it changed in, not from the last one.
+    first, last = store.reviews("s1")
+    assert last["unread"][0]["since"] == first["unread"][0]["since"]
+
+
+def test_a_refused_batch_leaves_out_only_its_own_files(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    monkeypatch.setattr(review, "ARGV_PATH_CHARS", 1)  # a batch for each file
+    break_git(monkeypatch, "diff", skip=1)
+    partial_review(repo, store, "b.py")
+    assert "+x = 2" in request_text(fake)
+
+
+def put_off_b(repo: Path, store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review up to e5 could not read b.py, which is free again; then c.py."""
+    with monkeypatch.context() as patch:
+        hold(patch, "b.py")
+        partial_review(repo, store, "b.py")
+    (repo / "c.py").write_text("z = 3\n", encoding="utf-8")
+    journal(store, edit_event(6, repo / "c.py"), ev(7, EventType.TURN_FINISHED))
+
+
+def waiting_line(store: Store) -> list[str]:
+    return [x for x in outcomes.summary(store, "s1") if "waiting for the next" in x]
+
+
+@pytest.mark.parametrize("how", ["model", "cap", "no_reviewer"])
+def test_a_file_put_off_waits_until_a_review_came_about(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    store = standard_window(repo)
+    put_off_b(repo, store, monkeypatch)
+    schedule = repo / "live-agent-review.toml"
+    with monkeypatch.context() as patch:
+        if how == "model":
+            patch.setenv("FAKE_MODE", "badjson")
+        elif how == "cap":
+            patch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "1")
+        else:
+            schedule.write_text('[reviewers.default]\npaths = ["*.sql"]\n', "utf-8")
+        review.run(repo, "s1", take_lock(store, "e7", boundary="e5"))
+    schedule.unlink(missing_ok=True)
+    assert last_row(store)["outcome"] != "ok" and unread_in(store) == []
+    (line,) = waiting_line(store)
+    assert "b.py" in line
+    (repo / "d.py").write_text("w = 4\n", encoding="utf-8")
+    journal(store, edit_event(8, repo / "d.py"), ev(9, EventType.TURN_FINISHED))
+    boundary = boundary_of(store.reviews("s1"))
+    assert review.run(repo, "s1", take_lock(store, "e9", boundary=boundary)) == 0
+    request = request_text(fake)
+    assert "+++ b/b.py" in request and "+++ b/d.py" in request
+    assert waiting_line(store) == []
+
+
+def test_a_review_by_hand_takes_a_file_put_off_without_new_events(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    monkeypatch.chdir(repo)
+    with monkeypatch.context() as patch:
+        hold(patch, "b.py")
+        partial_review(repo, store, "b.py")
+        assert cli.main(["review", "--session", "s1"]) == 0
+    row = last_row(store)  # still held: nothing to show, and nothing forgotten
+    assert (row["reason"], unread_in(store)) == ("empty", ["b.py"])
+    assert cli.main(["review", "--session", "s1"]) == 0
+    assert last_row(store)["outcome"] == "ok"
+    request = request_text(fake)
+    assert "+++ b/b.py" in request and "+++ b/a.py" not in request
+    assert waiting_line(store) == []
+    assert cli.main(["review", "--session", "s1"]) == 0
+    assert last_row(store)["reason"] == "empty"
+
+
+def test_a_file_put_off_and_then_committed_is_still_reviewed(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(repo)
+    now = time.time()
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    (repo / "b.py").write_text("y = 1\n", encoding="utf-8")
+    journal(
+        store,
+        replace(edit_event(1, repo / "a.py"), ts=now - 100),
+        replace(edit_event(4, repo / "b.py"), ts=now - 99),
+        replace(ev(5, EventType.TURN_FINISHED), ts=now - 98),
+    )
+    with monkeypatch.context() as patch:
+        hold(patch, "b.py")
+        partial_review(repo, store, "b.py")
+    stamp = f"{int(now) - 50} +0000"
+    monkeypatch.setenv("GIT_AUTHOR_DATE", stamp)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", stamp)
+    git(repo, "add", "a.py", "b.py")
+    git(repo, "commit", "-qm", "work")
+    (repo / "c.py").write_text("z = 3\n", encoding="utf-8")
+    journal(store, edit_event(6, repo / "c.py"), ev(7, EventType.TURN_FINISHED))
+    assert review.run(repo, "s1", take_lock(store, "e7", boundary="e5")) == 0
+    request = request_text(fake)
+    assert "+y = 1" in request and "+z = 3" in request
+    assert "+++ b/a.py" not in request  # reviewed before
+    assert request.count("### Working copy") == 1
+    head = git(repo, "rev-parse", "HEAD").strip()
+    assert [c["base"] for c in last_row(store)["copies"]] == [head]
+
+
+def test_the_user_is_not_told_of_a_review_that_did_not_come_about(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    hold(monkeypatch, "b.py")
+    monkeypatch.setenv("LIVE_AGENT_REVIEW_MAX_REVIEWS", "0")
+    review.run(repo, "s1", take_lock(store, "e5"))
+    assert last_row(store)["reason"] == "cap"
+    told = notices.failure(store, ev(6, EventType.TURN_FINISHED))
+    assert told is not None and "b.py" in told and "were reviewed" not in told
+
+
+@pytest.mark.parametrize("how", ["start", "time"])
+def test_git_that_does_not_answer_is_not_the_fault_of_one_file(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    store = standard_window(repo)
+    monkeypatch.setattr(review, "ARGV_PATH_CHARS", 1)  # a batch for each file
+    break_git(monkeypatch, "diff", how, skip=1)
+    failed_review(repo, store, fake)
+
+
+def test_measurement_does_not_get_a_part_of_the_diff(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    standard_window(repo)
+    hold(monkeypatch, "b.py")
+    with pytest.raises(review.DiffError, match=r"b\.py"):
+        review.working_copy_diff(repo, [repo / "a.py", repo / "b.py"], 4e9)
+
+
+def test_only_held_files_are_a_failed_review(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    hold(monkeypatch, "a.py", "b.py")
+    assert ".py" in failed_review(repo, store, fake)["detail"]
+    assert boundary_of(store.reviews("s1")) is None
+
+
+def test_a_directory_that_became_a_file_is_no_failure(repo: Path, fake: Path) -> None:
+    store = Store(repo)
+    (repo / "d").mkdir()
+    (repo / "d" / "m.py").write_text("m = 0\n", encoding="utf-8")
+    git(repo, "add", "d")
+    git(repo, "commit", "-qm", "d")
+    shutil.rmtree(repo / "d")
+    (repo / "d").write_text("now a file\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    journal(
+        store,
+        edit_event(1, repo / "d" / "m.py"),
+        edit_event(4, repo / "a.py"),
+        ev(5, EventType.TURN_FINISHED),
+    )
+    partial_review(repo, store)
+    assert "+x = 2" in request_text(fake)
+
+
+def test_a_submodule_taken_away_does_not_hold_up_the_other_changes(
+    repo: Path, fake: Path, tmp_path: Path
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q")
+    (source / "s.py").write_text("s = 0\n", encoding="utf-8")
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "s")
+    allow = ("-c", "protocol.file.allow=always")
+    git(repo, *allow, "submodule", "add", "-q", str(source), "sub")
+    git(repo, "commit", "-qm", "sub")
+    git(repo, "submodule", "deinit", "-q", "-f", "sub")
+    (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
+    store = Store(repo)
+    journal(
+        store,
+        edit_event(1, repo / "sub" / "s.py"),
+        edit_event(4, repo / "a.py"),
+        ev(5, EventType.TURN_FINISHED),
+    )
+    partial_review(repo, store, "s.py")
+    assert "+x = 2" in request_text(fake)
+    # The file is gone: the next review does not ask for it again.
+    (repo / "a.py").write_text("x = 3\n", encoding="utf-8")
+    journal(store, edit_event(6, repo / "a.py"), ev(7, EventType.TURN_FINISHED))
+    assert review.run(repo, "s1", take_lock(store, "e7", boundary="e5")) == 0
+    assert unread_in(store) == []
+
+
+def test_a_broken_copy_does_not_hold_up_another_one(
+    repo: Path, fake: Path, tmp_path: Path
+) -> None:
+    store = standard_window(repo)
+    other = tmp_path / "other"
+    (other / ".git").mkdir(parents=True)  # git cannot read this one
+    (other / "o.py").write_text("o = 1\n", encoding="utf-8")
+    journal(store, edit_event(6, other / "o.py"))
+    assert review.run(repo, "s1", take_lock(store, "e6")) == 0
+    assert unread_in(store) == ["o.py"]
+    assert "+x = 2" in request_text(fake)
+
+
+def test_a_file_git_cannot_judge_is_not_sent(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It may be an ignored one."""
+    store = standard_window(repo)
+    real = subprocess.run
+
+    def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        if "check-ignore" in argv and b"b.py" in kwargs["input"]:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: no\n")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    partial_review(repo, store, "b.py")
+    assert "+++ b/b.py" not in request_text(fake)
+
+
+def test_many_refused_paths_do_not_cost_a_git_call_each(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    def ask(rels: list[str]) -> str:
+        nonlocal calls
+        calls += 1
+        raise review._RefusedError("no")
+
+    unread: dict[str, str] = {}
+    assert review._apart(ask, [str(n) for n in range(5000)], unread) == []
+    assert len(unread) == 5000 and calls < 4 * review.MAX_REFUSALS
+
+
+def test_status_and_the_user_hear_about_a_held_file(
+    repo: Path, fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = standard_window(repo)
+    hold(monkeypatch, "b.py")
+    partial_review(repo, store, "b.py")
+    (line,) = [x for x in outcomes.summary(store, "s1") if "waiting" in x]
+    assert line.startswith("changed files waiting for the next review: 1, ")
+    assert "b.py" in line and "cannot hash" in line
+    event = ev(6, EventType.TURN_FINISHED)
+    told = notices.failure(store, event)
+    assert told is not None and "b.py" in told and "The other changes" in told
+    assert notices.failure(store, event) is None  # once per session

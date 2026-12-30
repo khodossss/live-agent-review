@@ -1,7 +1,7 @@
 [project]
 name = "live-agent-review"
-version = "0.2.0"
-description = "Live reviewer for coding agents: a second agent reviews code and process while the worker is still running."
+version = "0.2.1"
+description = "Write and review code at the same time: a second AI agent reviews your session while it works."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -9,6 +9,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -550,8 +551,13 @@ def test_the_review_process_starts_from_the_file(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "Popen", lambda argv, **_: seen.append(argv))
-    triggers.spawn_review(repo, "s1", "r1")
+
+    def popen(argv: list[str], **_: Any) -> SimpleNamespace:
+        seen.append(argv)
+        return SimpleNamespace(pid=4321)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    assert triggers.spawn_review(repo, "s1", "r1") == 4321
     ((python, isolated, main, *rest),) = seen
     assert (python, isolated) == (sys.executable, "-I")
     assert Path(main).is_file() and Path(main).name == "__main__.py"
