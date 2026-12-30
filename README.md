@@ -7,7 +7,6 @@
 
 <p align="center"><a href="https://pypi.org/project/live-agent-review/"><img src="https://img.shields.io/pypi/v/live-agent-review?label=PyPI&amp;color=B84000" alt="PyPI version"></a>
 <a href="#quick-start"><img src="https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex-B84000" alt="works with: Claude Code | Codex"></a>
-<a href="#privacy-and-limitations"><img src="https://img.shields.io/badge/status-beta-555555" alt="status: beta"></a>
 <a href="https://github.com/khodossss/live-agent-review/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-555555" alt="license: MIT"></a></p>
 
 **Your AI agents can work in parallel. Why is your code review still sequential?**
@@ -79,7 +78,7 @@ Put the names of your own project in:
 - “Refactor the session store to use a connection pool. Run the tests after each step.”
 - “Fix the failing date parsing tests and explain the cause.”
 
-Then type `/live-agent-review:status`. Each review is an extra model call, and a reviewer may find nothing: that is a normal result.
+Then type `/live-agent-review:status`. A reviewer may find nothing: that is a normal result.
 
 </details>
 
@@ -179,17 +178,31 @@ The coding agent answered at 0:56:
 
 When exactly reviews start and what happens when your agent finishes first: [Guide](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#2-what-happens-during-a-session).
 
-## Compare
+## Comparison
 
-| | Live Agent Review | Review at the end | Commit or PR review |
+**Catch issues while your agent is still coding.** Live Agent Review understands your original request, delivers feedback directly into the active session, and discards findings when the relevant code changes.
+
+|  | Uses your original prompt | In-session feed&shy;back | Filters stale findings |
 |---|---|---|---|
-| **Starts** | While the agent works | When the agent is done | After a commit, or when the PR opens |
-| **Agent keeps going?** | Yes | Usually it waits or is done | Yes |
-| **Goes back to** | The session that wrote the code | The session where you asked | The PR or the review tool |
-| **You do** | Nothing, it starts by itself | Ask for it, or set it up | Often bring it back to the agent |
-| **Extra model calls** | Several per task | One per review | One or more per commit or PR |
+| **Live Agent Review** | **✓** | **✓** | **✓** |
+| [memoose](https://github.com/AndrewNgo-ini/memoose) | ✓ | ✓ | — |
+| [codex-pair](https://github.com/Lykhoyda/ask-llm) | — | ✓ | ✓ |
+| [roborev](https://github.com/kenn-io/roborev) | Opt-in | Opt-in | Partly |
 
-**They go together.** For a short task or a tight budget, one review at the end is the simpler choice. A pull request is where your team agrees on a change. Live Agent Review covers the time before both.
+|  | Review trigger | Runs in | Reviews PRs |
+|---|---|---|---|
+| **Live Agent Review** | **Edits, tests, turn end** | **Claude Code, Codex** | **—** |
+| [memoose](https://github.com/AndrewNgo-ini/memoose) | Agent steps, turn end | Claude Code, Codex | Not found |
+| [codex-pair](https://github.com/Lykhoyda/ask-llm) | Each edited file | Claude Code, Pi, Grok Build | Not found |
+| [roborev](https://github.com/kenn-io/roborev) | Each commit | Any agent that commits | ✓ |
+
+<sub>✓ yes · — no · Opt-in: off until you turn it on · Partly: with limits · Not found: we looked and found nothing</sub>
+
+**Which one fits you?** [Detailed comparison and when to choose each tool](https://github.com/khodossss/live-agent-review/blob/master/docs/comparison.md)
+
+**They work together.** Live Agent Review covers the time before the commit. Your team can still review the pull request.
+
+<sub>Checked on December 30, 2026, from docs and code; we did not run the other tools. [Sources and versions](https://github.com/khodossss/live-agent-review/blob/master/docs/comparison.md#versions)</sub>
 
 ## Choose your reviewer
 
@@ -238,7 +251,7 @@ You pay your model provider for each review. How much depends on the models and 
   <img src="https://raw.githubusercontent.com/khodossss/live-agent-review/master/docs/img/cost-wide-light.svg" width="100%" alt="What reviews added to the cost of the agent, in dollars at list prices: 49 percent over 26 recorded Claude Code sessions of one test project, from 28 to 112 percent in a single session. Measured on an early version, before 0.1.0. Not a forecast for the current version.">
 </picture>
 
-These numbers come from an early version, before 0.1.0, and from one test project, with agents on Claude Haiku or Sonnet and a reviewer on Sonnet. They are not a forecast for the current version or for your project. [How we measured](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#5-cost)
+Measured before version 0.1.0 on one test project, with agents on Claude Haiku or Sonnet and a reviewer on Sonnet. Your cost will differ. [How we measured](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#5-cost)
 
 **Keep it under control**
 
@@ -260,7 +273,7 @@ These numbers come from an early version, before 0.1.0, and from one test projec
 
 **Before you rely on it**
 
-- **It is a beta.** We have not yet measured whether tasks end up better, faster or cheaper than with one review at the end. [What we have measured](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#9-what-has-been-measured)
+- We have not measured whether tasks end up better, faster or cheaper than with one review at the end. [What we have measured](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#9-what-has-been-measured)
 - **It can miss things, and your agent decides.** A clear review does not mean the code is right.
 - **Tested on Windows in real sessions**, on Linux by automated tests. macOS is not tested.
 
