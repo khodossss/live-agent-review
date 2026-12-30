@@ -182,19 +182,26 @@ When exactly reviews start and what happens when your agent finishes first: [Gui
 
 **Catch issues while your agent is still coding.** Live Agent Review understands your original request, delivers feedback directly into the active session, and discards findings when the relevant code changes.
 
-|  | Uses your original prompt | In-session feed&shy;back | Filters stale findings |
-|---|---|---|---|
-| **Live Agent Review** | **✓** | **✓** | **✓** |
-| [memoose](https://github.com/AndrewNgo-ini/memoose) | ✓ | ✓ | — |
-| [codex-pair](https://github.com/Lykhoyda/ask-llm) | — | ✓ | ✓ |
-| [roborev](https://github.com/kenn-io/roborev) | Opt-in | Opt-in | Partly |
+|  | Uses your original prompt | Filters stale findings |
+|---|---|---|
+| **Live Agent Review** | **✓** | **✓** |
+| [memoose](https://github.com/AndrewNgo-ini/memoose) | ✓ | — |
+| [codex-pair](https://github.com/Lykhoyda/ask-llm) | — | ✓ |
+| [roborev](https://github.com/kenn-io/roborev) | Opt-in | Partly |
 
-|  | Review trigger | Runs in | Reviews PRs |
-|---|---|---|---|
-| **Live Agent Review** | **Edits, tests, turn end** | **Claude Code, Codex** | **—** |
-| [memoose](https://github.com/AndrewNgo-ini/memoose) | Agent steps, turn end | Claude Code, Codex | Not found |
-| [codex-pair](https://github.com/Lykhoyda/ask-llm) | Each edited file | Claude Code, Pi, Grok Build | Not found |
-| [roborev](https://github.com/kenn-io/roborev) | Each commit | Any agent that commits | ✓ |
+|  | Review trigger | In-session feed&shy;back |
+|---|---|---|
+| **Live Agent Review** | **Edits, tests, turn end** | **✓** |
+| [memoose](https://github.com/AndrewNgo-ini/memoose) | Agent steps, turn end | ✓ |
+| [codex-pair](https://github.com/Lykhoyda/ask-llm) | Each edited file | ✓ |
+| [roborev](https://github.com/kenn-io/roborev) | Each commit | Opt-in |
+
+|  | Runs in | Reviews PRs |
+|---|---|---|
+| **Live Agent Review** | **Claude Code, Codex** | **—** |
+| [memoose](https://github.com/AndrewNgo-ini/memoose) | Claude Code, Codex | Not found |
+| [codex-pair](https://github.com/Lykhoyda/ask-llm) | Claude Code, Pi, Grok Build | Not found |
+| [roborev](https://github.com/kenn-io/roborev) | Any agent that commits | ✓ |
 
 <sub>✓ yes · — no · Opt-in: off until you turn it on · Partly: with limits · Not found: we looked and found nothing</sub>
 
