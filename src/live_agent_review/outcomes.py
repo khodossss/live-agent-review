@@ -141,13 +141,26 @@ def summary(store: Store, session_id: str) -> list[str]:
     capped = sum(r.get("reason") == "cap" for r in rows)
     if capped:
         lines.append(f"skipped at the limit of reviews per turn: {capped}")
+    homeless = sum(r.get("reason") == "no_repo" for r in rows)
+    if homeless:
+        lines.append(f"skipped, the files are not in a git repository: {homeless}")
+    left_out = notices.unread(rows)
+    if left_out:
+        lines.append(f"changed files waiting for the next review: {left_out}")
     judged = fates(store, session_id)
     missed = Counter(fate for _, fate in judged if fate != SHOWN)
     if missed:
         what = ", ".join(f"{n} {fate}" for fate, n in missed.most_common())
         lines.append(f"findings not shown to the agent: {what}")
     lines += _wasted(rows, judged)
-    left = uncovered(store.events(session_id), rows, lock)
+    events = store.events(session_id)
+    blind = Counter(
+        str(e.data["worktree_error"]) for e in events if e.data.get("worktree_error")
+    )
+    if blind:
+        what = ", ".join(f"{error} {n}" for error, n in blind.most_common())
+        lines.append(f"looking for changed files after a command failed: {what}")
+    left = uncovered(events, rows, lock)
     if left:
         lines.append(f"changes without a review: {len(left)}")
     ends = store.turn_ends(session_id)

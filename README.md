@@ -70,6 +70,19 @@ claude
 
 Give Claude a coding task as usual. After it has changed three files, type `/live-agent-review:status`. You should see `reviews finished 1` or more.
 
+<details>
+<summary><b>Three tasks to try</b></summary>
+
+Put the names of your own project in:
+
+- “Add retries with a timeout to the payment client and cover them with tests.”
+- “Refactor the session store to use a connection pool. Run the tests after each step.”
+- “Fix the failing date parsing tests and explain the cause.”
+
+Then type `/live-agent-review:status`. Each review is an extra model call, and a reviewer may find nothing: that is a normal result.
+
+</details>
+
 ### <a id="codex-plugin"></a>Codex
 
 You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/).
@@ -238,11 +251,12 @@ These numbers come from an early version, before 0.1.0, and from one test projec
 
 **Live Agent Review has no server and no telemetry.** The reviewer runs through your own `claude` or `codex`.
 
-- **What is sent, and where:** the prompts of the session, recent activity (commands, file names, errors) and the code changes, including new files, go to the reviewer's model provider. A Codex reviewer uses the provider of your Codex session and never falls back to another one.
+- **What is sent, and where:** the prompts of the session, recent activity (commands, file names, errors, search queries, the agent's closing message) and the code changes, including new files, go to the reviewer's model provider. A Codex reviewer uses the provider of your Codex session and never falls back to another one.
 - **Left out of the code changes:** files that Git ignores, and files with a name such as `.env`, `*.pem` or `credentials*`.
 - **Secrets are masked by pattern.** This lowers the risk and does not find every secret. [What is recognized](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#secrets)
 - **What a reviewer can open:** a Claude Code reviewer can read other files of the project, also those that Git ignores, except names such as `.env`. What it reads is not masked. A Codex reviewer has no shell, but Codex still leaves it a few tools, such as opening an image file. [Details](https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md#what-a-reviewer-can-open)
-- **On your disk:** session records stay in `.live-agent-review/` of the project, outside Git, until you delete them.
+- **On your disk:** session records stay in `.live-agent-review/` of the project, outside Git, until you delete them. Claude Code also keeps the session of its reviewer, like any other.
+- **All of it on one page:** [Privacy](https://github.com/khodossss/live-agent-review/blob/master/PRIVACY.md)
 
 **Before you rely on it**
 

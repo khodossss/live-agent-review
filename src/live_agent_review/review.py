@@ -54,16 +54,19 @@ goes to the reviewer's stdin. In normal mode it is not stored anywhere: only wha
 measurement needs to restore the picture is (see the `reviews.jsonl` row
 below). Debug mode (the store's `debug` mark, `live-agent-review install --debug`;
 read here only, never by the hook) keeps each request before its model is
-started: `sessions/<session_id>/requests/<review_id>.<reviewer>.txt`, the text
-sent, passed through `redact.redact`, in the store that git excludes from
-commits. A failed save is logged and does not stop the review.
+started: `sessions/<session_id>/requests/<review_id>.<reviewer>.txt`, in the store
+that git excludes from commits. The copy is masked more than what is sent
+(`redact.redact` over the whole request) and says so in its head, with the kinds and
+numbers of what was masked only there (`debug_copy`). A failed save is logged and
+does not stop the review.
 
 What of the request is masked: prompts, commands and errors by `redact.redact` when
 they were recorded, findings when they were stored, the diff by `redact.redact_diff`
 as it is built (`_copy_diff`). As they are go the names of files and the text of the
 reviewer's own file. What a Claude Code reviewer opens itself is not masked by
 anyone; it is only kept from files with a secret name (`SETTINGS`). A Codex reviewer
-has no shell; Codex itself leaves it a few tools, such as opening an image file.
+has no shell and no sub-agents; Codex itself leaves it a few tools, such as opening an
+image file.
 
 The diff is built here, not by the reviewer (it has no shell). Its files are
 those of the window's code changes: edits by tool and the files the snapshots of
@@ -91,8 +94,17 @@ files (`capture.is_secret_file`) are in neither the diff, the fingerprints nor
 the readable list. Unverified case, named: a branch switch or a rebase inside
 the window, where the base commit may not describe the window's start.
 
-Cost guards: no claude call if the window is empty, or the diff is empty and the
-rule is not R4 (outcome `skipped`, reason `empty`; an R4 review is about the
+A file that cannot be read (held by another program, in a working copy git cannot
+open) does not hold up the others: the review goes on without it, names it in the
+request by path only and in its row (`unread`), and the next review takes it again
+while it exists, until one that read it came about (`store.put_off`). Its diff then
+has the base of the window it changed in (`since`), so a commit in between does not
+hide it. If no change could be read, the review fails with
+`no_diff` and the window waits. Git that does not start or does not end in time
+says nothing about one file, so it always fails the review.
+
+Cost guards: no claude call if the diff is empty, unless the rule is R4 and the
+window is not empty (outcome `skipped`, reason `empty`; an R4 review is about the
 process, so it goes with the events and a "no diff" note), at most
 `MAX_DIFF_CHARS` of diff and `MAX_EVENTS_CHARS` of events, the timeout
 (`LIVE_AGENT_REVIEW_REVIEW_TIMEOUT`, default 300 s) is a deadline of the whole process,
@@ -130,9 +142,10 @@ file. Lines that are not a list of integers are dropped, not the finding.
 
 `reviews.jsonl` row (one per reviewer call, appended when the call ends; a
 review that made no call writes one row with `reviewer: null`: `skipped` with
-`empty` or `no_reviewer`, `failed` with `config`, or a failure of the shared
-part; the lock is removed once, after the last row, if it is still ours;
-`"lock_lost": true` when it was no longer ours when the row was written):
+`empty`, `no_repo` or `no_reviewer`, `failed` with `config` or `no_diff`, or
+another failure of the shared part; the lock is removed once, after the last row,
+if it is still ours; `"lock_lost": true` when it was no longer ours when the row
+was written):
 review_id, source, trigger_event_id, trigger_ts, trigger_rule, boundary, upto,
 locked_ts, turn (the harness `prompt_id` of the review's turn, or the event id
 of its prompt, or None; see `triggers.turn_of`) (all shared by the rows of
@@ -140,9 +153,11 @@ one review, with `fingerprints`, `copies` and `diff_cut`), reviewer (the
 reviewer's name or None), process_started,
 findings_ready (None unless the findings were stored), finished, events_during
 (events journalled after `upto` until then), outcome (`ok`|`failed`|`skipped`),
-detail (of a `config` failure and of a failed `claude`, in words, masked),
-reason (None, `empty`, `no_reviewer`, `cap`, `config`, `no_claude`/`no_codex` (the
-program did not start), `temp_dir`, `timeout`, `exit_code`, `io_error`,
+detail (of a `config` or `no_diff` failure and of a failed `claude`, in words,
+masked), reason (None, `empty` (nothing changed), `no_repo` (only files outside a
+git repository), `no_diff` (none of the changes could be read, see `DiffError`),
+`no_reviewer`, `cap`, `config`, `no_claude`/`no_codex` (the program did not start),
+`temp_dir`, `timeout`, `exit_code`, `io_error`,
 `invalid_output`, `error:<type>`), call (what became of the reviewer's process:
 None, `not_started`, `started`, `finished`, `killed` at the timeout), model_called
 (True for every call but one that is `not_started`: the request may have been sent,
@@ -155,13 +170,16 @@ reviewer), model_note (why the model of the agent file is not used), findings
 (absolute path -> fingerprint or None; taken once, when the request is built),
 copies (one element per working copy of the window, in the order of the diff:
 `top` its absolute path, `base` the base commit of its diff or None, `head` its
-HEAD when the request was built or None; an empty list when there are none: with
+HEAD when the request was built or None, both of the window, not of a file taken
+again; an empty list when there are none: with
 the files of each copy (the keys of `fingerprints`) it rebuilds the diff the
 reviewers saw, except uncommitted changes and the cut at `MAX_DIFF_CHARS`),
-diff_cut (True when the diff was cut at `MAX_DIFF_CHARS`; a new file read in part
-always runs past that mark, so it is the only cut), request_saved (True when
-debug mode kept this call's request), binary, model, exit_code,
-permission_denials, cost_usd, usage
+unread (the changed files that could not be read: `file`, `why` and `since`, the time
+of the first event of the window it changed in; None when the review ended before it
+looked), diff_cut (True when the diff was cut at
+`MAX_DIFF_CHARS`; a new file read in part always runs past that mark, so it is the
+only cut), request_saved (True when debug mode kept this call's request), binary,
+model, exit_code, permission_denials, cost_usd, usage
 (tokens of the call, see `usage`; None when not known), and
 `subtype`/`stderr_tail` when they explain a failure. No request text, no diff.
 Each stored finding carries the review's `review_id`, the time it was stored
@@ -187,7 +205,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -220,6 +238,7 @@ from live_agent_review.store import (
     Store,
     append_bytes,
     boundary_of,
+    put_off,
     review_timeout,
 )
 
@@ -364,6 +383,24 @@ class _NotStartedError(_ReviewFailedError):
     failure of a call leaves that open, and the call counts against the cap."""
 
 
+class DiffError(_ReviewFailedError):
+    """The changes could not be read. An empty diff must mean that nothing
+    changed, so a git call that broke is never taken for an empty answer."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("no_diff")
+        self.detail = notices.brief(detail)
+
+    def __str__(self) -> str:
+        return self.detail
+
+
+class _RefusedError(DiffError):
+    """Git answered, and refused; or one file could not be opened. The cause may be
+    one path or one working copy and may last: the others are read without it. A git
+    that does not start or does not end says nothing about a path."""
+
+
 class _Deadline:
     """The end of the whole review process: `locked_ts` plus the timeout. The
     lock counts as abandoned only after this plus `STALE_GRACE_SECONDS`, so a
@@ -391,7 +428,10 @@ def _git(
     stdin: str | None = None,
     ok_codes: tuple[int, ...] = (0,),
     literal: bool = True,
-) -> str | None:
+) -> str:
+    """What git printed; `DiffError` when it did not start or did not end in time,
+    `_RefusedError` when it ended with a code outside `ok_codes`."""
+    name = f"git {args[0]}"
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
     try:
         done = subprocess.run(
@@ -411,24 +451,46 @@ def _git(
             timeout=min(GIT_TIMEOUT_SECONDS, deadline.remaining()),
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except subprocess.TimeoutExpired:
+        raise DiffError(f"{name} did not end in time") from None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DiffError(f"{name} did not start: {exc}") from None
     if done.returncode not in ok_codes:
-        return None
+        said = done.stderr.decode("utf-8", errors="replace")
+        raise _RefusedError(f"{name} ended with code {done.returncode}: {said}")
     return done.stdout.decode("utf-8", errors="replace")
 
 
 def _copy_root(
     path: Path, cache: dict[Path, Path | None], deadline: _Deadline
 ) -> Path | None:
-    """The working copy (git toplevel) holding `path`, or None."""
+    """The working copy (git toplevel) holding `path`, or None. Git ends with the
+    same code where there is no working copy and where it cannot read one (a copy
+    of another owner, for example), so a `.git` above asks for a second look."""
     directory = path.parent
-    while not directory.exists() and directory != directory.parent:
+    while not directory.is_dir() and directory != directory.parent:
         directory = directory.parent
     if directory not in cache:
-        top = _git(["rev-parse", "--show-toplevel"], directory, deadline)
-        cache[directory] = Path(top.strip()).resolve() if top and top.strip() else None
+        try:
+            top = _git(["rev-parse", "--show-toplevel"], directory, deadline).strip()
+        except DiffError:
+            if _should_be_a_copy(directory, deadline):
+                raise
+            top = ""
+        cache[directory] = Path(top).resolve() if top else None
     return cache[directory]
+
+
+def _should_be_a_copy(directory: Path, deadline: _Deadline) -> bool:
+    """Whether a failed look for the working copy of `directory` is a failure: not
+    without a `.git` above, and not inside a git directory or a bare repository."""
+    if not any((d / ".git").exists() for d in (directory, *directory.parents)):
+        return False
+    try:
+        inside = _git(["rev-parse", "--is-inside-work-tree"], directory, deadline)
+    except DiffError:
+        return True
+    return inside.strip() != "false"
 
 
 def _new_file_diff(path: Path, rel: str, budget: int) -> str:
@@ -438,8 +500,10 @@ def _new_file_diff(path: Path, rel: str, budget: int) -> str:
     try:
         with path.open("rb") as handle:
             data = handle.read(4 * budget + 1)
-    except OSError:
+    except FileNotFoundError:  # deleted since it was listed
         return ""
+    except OSError as exc:
+        raise _RefusedError(f"{rel} cannot be read: {exc}") from None
     head = f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n"
     if b"\0" in data[:8000]:
         return head + f"Binary file {rel} (new)\n"
@@ -467,50 +531,84 @@ def _batches(rels: list[str]) -> list[list[str]]:
     return batches
 
 
+# So many paths refused, and the rest of the list is not looked at one by one: git is
+# started about twice for each, and a working copy that is broken refuses them all.
+MAX_REFUSALS = 32
+
+
+def _apart[T](
+    ask: Callable[[list[str]], T], rels: list[str], unread: dict[str, str]
+) -> list[T]:
+    """The answers of `ask` for `rels`, all at once if it can be. Git refuses a whole
+    list for one path, so a refused list is halved until the paths that it cannot
+    read stand alone. Those go into `unread` with the reason."""
+    if not rels:
+        return []
+    try:
+        return [ask(rels)]
+    except _RefusedError as refusal:
+        if len(rels) == 1 or len(unread) >= MAX_REFUSALS:
+            unread.update(dict.fromkeys(rels, refusal.detail))
+            return []
+    half = len(rels) // 2
+    return _apart(ask, rels[:half], unread) + _apart(ask, rels[half:], unread)
+
+
 def _copy_diff(
-    top: Path, files: list[Path], first_ts: float, budget: int, deadline: _Deadline
-) -> tuple[str, str | None]:
-    """(the diff of `files` in the working copy `top`, its base commit or None).
+    top: Path,
+    files: list[Path],
+    first_ts: float,
+    budget: int,
+    deadline: _Deadline,
+    unread: dict[Path, str],
+) -> tuple[str, str | None, str | None]:
+    """(the diff of `files` in the working copy `top`, its base commit or None, its
+    HEAD or None before the first commit). A file that cannot be read goes into
+    `unread` with the reason; `_RefusedError` when the copy itself cannot be.
     Recognised secrets are masked here, the one place code enters a request."""
+    refused: dict[str, str] = {}
     all_rels = [file.relative_to(top).as_posix() for file in files]
     rels = [r for r in all_rels if r.rsplit("/", 1)[-1] not in GENERATED_FILES]
     generated = [r for r in all_rels if r not in rels]
-    base = (
-        _git(["rev-list", "-1", f"--before={int(first_ts) - 1}", "HEAD"], top, deadline)
-        or ""
+    # Code 1 with `-q`: there is no commit yet.
+    head = _git(
+        ["rev-parse", "--verify", "-q", "HEAD"], top, deadline, ok_codes=(0, 1)
     ).strip()
+    before = f"--before={int(first_ts) - 1}"
+    base = _git(["rev-list", "-1", before, "HEAD"], top, deadline) if head else ""
+    base = base.strip()
     parts: list[str] = []
     new_files = list(rels)
     if base and rels:
         known = set(rels)
         new_files = []
+        options = ["--no-color", "--no-ext-diff", "--no-textconv"]
+
+        def look(batch: list[str]) -> tuple[str, str]:
+            return (
+                _git(["diff", *options, base, "--", *batch], top, deadline),
+                _git(
+                    ["ls-files", "--others", "--exclude-standard", "--", *batch],
+                    top,
+                    deadline,
+                ),
+            )
+
         for batch in _batches(rels):
-            diff = _git(
-                [
-                    "diff",
-                    "--no-color",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    base,
-                    "--",
-                    *batch,
-                ],
-                top,
-                deadline,
-            )
-            if diff:
+            for diff, listed in _apart(look, batch, refused):
                 parts.append(diff)
-            listed = _git(
-                ["ls-files", "--others", "--exclude-standard", "--", *batch],
-                top,
-                deadline,
-            )
-            new_files += [line for line in (listed or "").splitlines() if line in known]
-    for rel in new_files if rels else []:
-        if (top / rel).is_file():
-            parts.append(_new_file_diff(top / rel, rel, budget))
-    block = _generated_block(top, generated, base, deadline)
-    return redact.redact_diff("".join(parts)) + block, base or None
+                new_files += [line for line in listed.splitlines() if line in known]
+    for rel in new_files:
+        try:
+            if (top / rel).is_file():
+                parts.append(_new_file_diff(top / rel, rel, budget))
+        except _RefusedError as refusal:
+            refused[rel] = refusal.detail
+        except OSError as exc:  # not even its directory may be looked into
+            refused[rel] = notices.brief(f"{rel} cannot be read: {exc}")
+    block = _generated_block(top, generated, base, deadline, refused)
+    unread.update({top / rel: why for rel, why in refused.items()})
+    return redact.redact_diff("".join(parts)) + block, base or None, head or None
 
 
 def _line_count(path: Path) -> int | None:
@@ -532,17 +630,28 @@ def _line_count(path: Path) -> int | None:
 
 
 def _generated_block(
-    top: Path, rels: list[str], base: str | None, deadline: _Deadline
+    top: Path,
+    rels: list[str],
+    base: str | None,
+    deadline: _Deadline,
+    refused: dict[str, str],
 ) -> str:
     """One line per generated file: `+A -D lines`, from `git diff --numstat`
-    for a file known at the base, else the lines of the file as new."""
+    for a file known at the base, else the lines of the file as new. `refused` gets
+    the files git cannot read."""
     if not rels:
         return ""
     stats: dict[str, str] = {}
     if base:
+        numbers = ["diff", "--numstat", base, "--"]
+
+        def count_lines(batch: list[str]) -> str:
+            return _git([*numbers, *batch], top, deadline)
+
         numstat = "".join(
-            _git(["diff", "--numstat", base, "--", *batch], top, deadline) or ""
+            text
             for batch in _batches(rels)
+            for text in _apart(count_lines, batch, refused)
         )
         for line in numstat.splitlines():
             added, _, rest = line.partition("\t")
@@ -551,6 +660,8 @@ def _generated_block(
                 stats[name] = "binary" if added == "-" else f"+{added} -{deleted} lines"
     lines = []
     for rel in rels:
+        if rel in refused:
+            continue
         text = stats.get(rel)
         if text is None and (top / rel).is_file():
             count = _line_count(top / rel)
@@ -629,10 +740,13 @@ def build_request(
     readable: list[Path],
     reported: str,
     reviewer: Reviewer | None = None,
+    unread: Iterable[Path] = (),
 ) -> str:
     mid_turn = MID_TURN.format(rule=rule) if rule in ("R2", "R3", "R4") else ""
     outside_text = "".join(
         f"- {p} (outside any git repo: path only)\n" for p in outside
+    ) + "".join(
+        f"- {p} (changed, but it could not be read: path only)\n" for p in unread
     )
     readable_text = "".join(f"- {p}\n" for p in readable) or "(none)\n"
     # After the general rules, which the reviewer adds to and cannot lift. With
@@ -919,6 +1033,9 @@ def _ask(
             "apps",
             "--disable",
             "shell_tool",
+            # Their calls and tokens are in neither the cap nor `usage`.
+            "--disable",
+            "multi_agent",
             "--ephemeral",
             "--skip-git-repo-check",
             "-s",
@@ -1236,10 +1353,8 @@ def _window(
     return everything[:end], everything[start:end]
 
 
-def _gather(
-    window: list[Event], repo_root: Path, deadline: _Deadline
-) -> tuple[dict[Path, list[Path]], list[Path]]:
-    """Files changed in the window, grouped by working copy; the rest by path."""
+def _changed(window: list[Event], repo_root: Path) -> list[Path]:
+    """The files changed in the window, each once, in the order of the events."""
     seen: dict[Path, None] = {}
     for event in window:
         if not triggers.is_code_change(event):
@@ -1249,17 +1364,33 @@ def _gather(
                 continue
             path = Path(name)
             seen[(path if path.is_absolute() else repo_root / path).resolve()] = None
+    return list(seen)
+
+
+def _gather(
+    files: list[Path], deadline: _Deadline, unread: dict[Path, str]
+) -> tuple[dict[Path, list[Path]], list[Path]]:
+    """`files` grouped by working copy; the rest by path. What git cannot place or
+    judge goes into `unread`."""
     cache: dict[Path, Path | None] = {}
     copies: dict[Path, list[Path]] = {}
     outside: list[Path] = []
-    for path in seen:
-        top = _copy_root(path, cache, deadline)
+    broken: dict[Path, str] = {}
+    for path in files:
+        if path.parent not in broken:
+            try:
+                top = _copy_root(path, cache, deadline)
+            except _RefusedError as refusal:
+                broken[path.parent] = refusal.detail
+        if path.parent in broken:
+            unread[path] = broken[path.parent]
+            continue
         if top is None or not _in(path, top):
             outside.append(path)
         else:
             copies.setdefault(top, []).append(path)
     for top in list(copies):
-        kept = _not_ignored(top, copies[top], deadline)
+        kept = _not_ignored(top, copies[top], deadline, unread)
         if kept:
             copies[top] = kept
         else:
@@ -1267,22 +1398,32 @@ def _gather(
     return copies, outside
 
 
-def _not_ignored(top: Path, files: list[Path], deadline: _Deadline) -> list[Path]:
+def _not_ignored(
+    top: Path, files: list[Path], deadline: _Deadline, unread: dict[Path, str]
+) -> list[Path]:
     """`files` without those git ignores (`check-ignore` does not name a tracked
-    file; exit code 1 is "none ignored"). If git fails, all stay."""
+    file; exit code 1 is "none ignored"). A file git cannot judge goes into `unread`:
+    an ignored file must not be sent."""
     rels = [f.relative_to(top).as_posix() for f in files]
-    answer = _git(
-        ["check-ignore", "-z", "--stdin"],
-        top,
-        deadline,
-        stdin="".join(f"{r}\0" for r in rels),
-        ok_codes=(0, 1),
-        literal=False,
-    )
-    if not answer:
-        return files
-    ignored = set(answer.split("\0"))
-    return [f for f, r in zip(files, rels, strict=True) if r not in ignored]
+    refused: dict[str, str] = {}
+
+    def judge(some: list[str]) -> str:
+        return _git(
+            ["check-ignore", "-z", "--stdin"],
+            top,
+            deadline,
+            stdin="".join(f"{r}\0" for r in some),
+            ok_codes=(0, 1),
+            literal=False,
+        )
+
+    ignored = set("".join(_apart(judge, rels, refused)).split("\0"))
+    unread.update({top / rel: why for rel, why in refused.items()})
+    return [
+        f
+        for f, r in zip(files, rels, strict=True)
+        if r not in ignored and r not in refused
+    ]
 
 
 def working_copy_diff(
@@ -1292,13 +1433,21 @@ def working_copy_diff(
     the working copy `top`) as a review builds it for one copy: files git
     ignores left out, generated files as a line count, the base the last commit
     before `first_ts`. Returns (diff, base or None, the files kept).
-    `TimeoutError` when git runs past `timeout` seconds."""
+    `TimeoutError` when git runs past `timeout` seconds, `DiffError` when a file
+    cannot be read: a measurement needs all of them."""
     deadline = _Deadline(time.time() + timeout)
+    unread: dict[Path, str] = {}
     try:
-        kept = _not_ignored(top, files, deadline)
-        diff, base = _copy_diff(top, kept, first_ts, MAX_DIFF_CHARS, deadline)
+        kept = _not_ignored(top, files, deadline, unread)
+        diff, base, _ = _copy_diff(
+            top, kept, first_ts, MAX_DIFF_CHARS, deadline, unread
+        )
+    except DiffError:
+        raise
     except _ReviewFailedError as failure:
         raise TimeoutError(failure.reason) from None
+    if unread:
+        raise DiffError(next(iter(unread.values())))
     return diff, base, kept
 
 
@@ -1312,6 +1461,7 @@ class _Window:
     events_text: str
     diff: str
     outside: list[Path]
+    unread: list[Path]
     readable: list[Path]
     copies: list[Path]
     # Paths for `reviewers.select`: relative to their own working copy, or
@@ -1332,31 +1482,65 @@ def _prepare(
     common: dict[str, Any],
 ) -> _Window | None:
     """Window, diff and fingerprints, once for all calls; None when there is
-    nothing to review (the caller records `skipped`/`empty`)."""
+    nothing to review (the caller records `skipped`, with `common["skip"]` as the
+    reason). `DiffError` when files of the window could not be read and there is no
+    diff of others: the window then waits."""
     upto = str(lock["upto"])
     boundary = lock.get("boundary")
     everything, window = _window(store, session_id, boundary, upto)
-    copies, outside = _gather(window, repo_root, deadline)
+    changed = _changed(window, repo_root)
+    first_ts = window[0].ts if window else process_started
+    since = {
+        Path(item["file"]): float(item["since"])
+        for item in put_off(store.reviews(session_id))
+        if os.path.exists(item["file"])
+    }
+    again = [p for p in since if p not in changed]
+    unread: dict[Path, str] = {}
+    copies, outside = _gather(changed + again, deadline, unread)
     files = [p for group in copies.values() for p in group] + outside
     snapshots = {str(p): file_snapshot(p) for p in files}
     common["fingerprints"] = {k: v[0] for k, v in snapshots.items()}
-    first_ts = window[0].ts if window else process_started
     diff = ""
-    if window:
-        budget = MAX_DIFF_CHARS
-        for top, group in copies.items():
-            text, base = _copy_diff(top, group, first_ts, budget, deadline)
-            head = _git(["rev-parse", "--verify", "-q", "HEAD"], top, deadline) or ""
+    budget = MAX_DIFF_CHARS
+    for top, group in copies.items():
+        text = ""
+        # The window's own files first, always: they give the copy its base.
+        starts = {first_ts: [p for p in group if p not in since]}
+        for path in group:
+            if path in since:
+                starts.setdefault(since[path], []).append(path)
+        for start, files_of in starts.items():
+            try:
+                part, base, head = _copy_diff(
+                    top, files_of, start, budget, deadline, unread
+                )
+            except _RefusedError as refusal:
+                unread.update(dict.fromkeys(files_of, refusal.detail))
+                continue
+            text += part
             # One element per working copy, in the order of the diff; a dict, so
             # a snapshot key can join it later without changing the format.
-            common["copies"].append(
-                {"top": str(top), "base": base, "head": head.strip() or None}
-            )
-            if text:
-                diff += f"### Working copy {top}\n{text}\n"
-                budget = max(0, MAX_DIFF_CHARS - len(diff))
+            if start == first_ts:
+                common["copies"].append({"top": str(top), "base": base, "head": head})
+        if text:
+            diff += f"### Working copy {top}\n{text}\n"
+            budget = max(0, MAX_DIFF_CHARS - len(diff))
+    common["unread"] = [
+        {"file": str(p), "why": why, "since": since.get(p, first_ts)}
+        for p, why in unread.items()
+    ]
+    if not diff.strip():
+        for path in changed:
+            if path in unread:
+                raise DiffError(unread[path])
+    if unread:
+        first = f"{len(unread)} not read, first: {next(iter(unread.values()))}"
+        _log_error(repo_root, f"review {common['review_id']}", first)
     rule = lock.get("trigger_rule")
-    if not window or (not diff.strip() and rule != "R4"):
+    if not diff.strip() and (not window or rule != "R4"):
+        if outside and not copies:
+            common["skip"] = "no_repo"
         return None
     if not diff.strip():
         diff = "(no diff: review of the process)"
@@ -1378,7 +1562,8 @@ def _prepare(
         events_text=events_text(window),
         diff=diff,
         outside=outside,
-        readable=[p for p in files if p.exists()],
+        unread=list(unread),
+        readable=[p for p in files if p not in unread and os.path.exists(p)],
         copies=list(copies),
         match_paths=[
             p.relative_to(top).as_posix()
@@ -1423,6 +1608,7 @@ def _call_reviewer(
         outside=shared.outside,
         readable=shared.readable,
         reported=_reported_text(store, session_id),
+        unread=shared.unread,
         reviewer=reviewer,
     )
     # A call that has no time left is not made, and its request is not kept.
@@ -1432,7 +1618,7 @@ def _call_reviewer(
         # save is logged and the review goes on.
         try:
             store.save_request(
-                session_id, str(row["review_id"]), reviewer.name, redact.redact(request)
+                session_id, str(row["review_id"]), reviewer.name, debug_copy(request)
             )
             row["request_saved"] = True
         except (OSError, ValueError) as exc:
@@ -1545,6 +1731,9 @@ def _append_row(
 def _fail(row: dict[str, Any], failure: BaseException, repo_root: Path) -> None:
     if isinstance(failure, _ReviewFailedError):
         row["outcome"], row["reason"] = "failed", failure.reason
+        if isinstance(failure, DiffError):
+            row["detail"] = failure.detail
+            _log_error(repo_root, f"review {row['review_id']}", failure.detail)
     else:
         row["outcome"], row["reason"] = "failed", f"error:{type(failure).__name__}"
         _log_error(
@@ -1591,6 +1780,18 @@ def _extend_deadline(
         deadline.at = min(deadline.at, float(kept))
 
 
+def debug_copy(request: str) -> str:
+    """What debug mode keeps of a request: masked once more, under a head that says
+    how it differs from what was sent, without the values."""
+    copy, more = redact.redact_counted(request)
+    found = ", ".join(f"{kind} {more[kind]}" for kind in sorted(more))
+    return (
+        "[Live Agent Review debug copy. This is not the exact request: a wider mask "
+        "was put over this copy, so a secret hidden here may have been sent as it is. "
+        f"Masked only in this copy: {found or 'nothing more'}.]\n\n{copy}"
+    )
+
+
 def _run_calls(
     store: Store,
     repo_root: Path,
@@ -1607,7 +1808,7 @@ def _run_calls(
     )
     if shared is None:
         row = _new_row(common, None)
-        row["outcome"], row["reason"] = "skipped", "empty"
+        row["outcome"], row["reason"] = "skipped", row.pop("skip", "empty")
         _append_row(store, session_id, lock, row)
         return [row]
     try:
@@ -1721,6 +1922,7 @@ def run(repo_root: Path, session_id: str, review_id: str | None = None) -> int:
         "process_started": process_started,
         "fingerprints": {},
         "copies": [],
+        "unread": None,
         "diff_cut": False,
     }
     locked_ts = lock.get("locked_ts")

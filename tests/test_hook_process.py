@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from live_agent_review.install import hook_argv
 from live_agent_review.store import Store
@@ -17,7 +20,10 @@ raise RuntimeError("shadowed {name} was imported")
 """
 
 
-def test_hook_runs_as_process_and_ignores_repo_modules(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mark", [b"", codecs.BOM_UTF8])
+def test_hook_runs_as_process_and_ignores_repo_modules(
+    tmp_path: Path, mark: bytes
+) -> None:
     for name in ("uuid", "argparse"):
         (tmp_path / f"{name}.py").write_text(SHADOW.format(name=name), encoding="utf-8")
     prompt = "Привет, 日本語 — проверка"
@@ -37,7 +43,7 @@ def test_hook_runs_as_process_and_ignores_repo_modules(tmp_path: Path) -> None:
         env.pop(key, None)
     done = subprocess.run(
         hook_argv(),
-        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        input=mark + json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -71,6 +77,15 @@ def test_the_hook_path_imports_neither_the_reviewers_nor_tomllib(
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+# The hook with room for git: its budget of one second is spent on a busy computer. The
+# command of the hooks as it is installed runs in the first test of this file.
+PATIENT = """\
+from live_agent_review import cli, worktree
+worktree.SNAPSHOT_BUDGET_SECONDS = 30.0
+raise SystemExit(cli.main(["hook"]))
+"""
+
+
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
@@ -99,6 +114,9 @@ def test_a_shell_call_in_a_linked_copy_is_seen_by_the_hook_process(
         "tool_name": "Bash",
         "tool_input": {"command": f"cd {task.as_posix()} && printf x > f.txt"},
         "tool_response": {"stdout": ""},
+        # The call's own time: without it a write older than a second when the hook
+        # starts is not the call's, and a busy computer starts the hook later.
+        "duration_ms": 60_000,
         "cwd": str(root),
     }
     env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
@@ -110,7 +128,7 @@ def test_a_shell_call_in_a_linked_copy_is_seen_by_the_hook_process(
     ):
         env.pop(key, None)
     done = subprocess.run(
-        hook_argv(),
+        [sys.executable, "-I", "-c", PATIENT],
         input=json.dumps(payload).encode("utf-8"),
         cwd=root,
         env=env,

@@ -275,6 +275,12 @@ def notice(
     )
 
 
+def read_input(stdin: TextIO) -> Any:
+    """The JSON a harness gives a hook. A byte order mark before it is dropped:
+    PowerShell puts one there under code page 65001."""
+    return json.loads(stdin.read().removeprefix("\ufeff"))
+
+
 def session_start(
     stdout: TextIO, stdin: TextIO | None = None, *, codex: bool = False
 ) -> int:
@@ -283,7 +289,7 @@ def session_start(
     try:
         if os.environ.get(REVIEWER_ENV):
             return 0
-        payload = json.loads(stdin.read()) if stdin is not None else {}
+        payload = read_input(stdin) if stdin is not None else {}
         start = start_dir(payload.get("cwd"), codex=codex)
         text = notice(start, codex=codex, payload=payload)
         if text is not None:

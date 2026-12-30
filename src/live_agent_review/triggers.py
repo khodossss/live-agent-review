@@ -76,7 +76,8 @@ events to the worker's journal (`REVIEWER_ENV`, the hook does nothing in it).
 
 A review whose schedule leaves no reviewer for its rule or files is recorded
 (`skipped`, `no_reviewer`) and reads nothing, so it does not move the boundary:
-the next review gets those changes too. The rules do not act on the same events
+the next review gets those changes too. The same holds for a review that could
+not read the changes (`failed`, `no_diff`). The rules do not act on the same events
 twice (`judged_to`), or every later event would start another skip; only the end
 of a turn looks back over the whole window (`_rule`). So a reviewer that runs on
 R1 alone gets the work of the turn although R2 or R3 fired earlier in it. With
@@ -120,6 +121,7 @@ imported only when a process is started.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sys
@@ -559,8 +561,8 @@ def _spawn_kwargs() -> dict[str, Any]:
     return {"start_new_session": new_session}
 
 
-def spawn_review(repo_root: Path, session_id: str, review_id: str) -> None:
-    """Start the review process detached; never wait for it."""
+def spawn_review(repo_root: Path, session_id: str, review_id: str) -> int | None:
+    """Start the review process detached, never wait for it. Its pid."""
     import subprocess
 
     env = {k: v for k, v in os.environ.items() if k != REVIEWER_ENV}
@@ -575,7 +577,7 @@ def spawn_review(repo_root: Path, session_id: str, review_id: str) -> None:
         "--review-id",
         review_id,
     ]
-    subprocess.Popen(
+    process = subprocess.Popen(
         argv,
         cwd=repo_root,
         env=env,
@@ -586,6 +588,7 @@ def spawn_review(repo_root: Path, session_id: str, review_id: str) -> None:
         shell=False,
         **_spawn_kwargs(),
     )
+    return process.pid
 
 
 def maybe_start_review(
@@ -631,16 +634,22 @@ def maybe_start_review(
             "locked_ts": locked_ts,
             "source": source,
             "deadline": locked_ts + START_GRACE_SECONDS,
+            "starter": os.getpid(),
             "turn": turn,
         },
     )
     if not taken:
         return
     try:
-        spawn_review(store.repo_root, session_id, review_id)
+        pid = spawn_review(store.repo_root, session_id, review_id)
     except BaseException:
         store.release_review_lock(session_id, review_id)
         raise
+    if pid is not None:
+        # Without the note the review may be taken for one that never started;
+        # what else this hook has to do is not lost for that.
+        with contextlib.suppress(OSError):
+            store.note_start(session_id, review_id, pid)
 
 
 def start_review_after(store: Store, session_id: str) -> None:

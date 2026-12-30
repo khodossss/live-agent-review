@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: `codex exec` and `claude -p` could wait up to 120 seconds at the end of the turn for a review that did not exist: its hook was killed before it started one, or the review process died at its start. Now they go on after a few seconds at most, and `status` counts the review as ended without a result.
+- **Fixed: a failure of git was recorded as "nothing changed".** A review whose changes could not be read ended silently, or saw only a part of them. Now a file that cannot be read is named to you, to the reviewer and in `status`, the other changes are reviewed, and the next review tries that file again. If nothing can be read, the review fails with the message of git, and the next one takes the same changes. When git cannot tell which files are ignored, nothing is sent.
+- `status` also shows hook errors, commands after which changed files could not be looked for, and reviews skipped because the files are not in a git repository.
+- Fixed: a hook whose input began with a byte order mark did nothing and said nothing.
+- Fixed: a Codex reviewer could start sub-agents, whose model calls were in neither the limit of calls per turn nor `usage`. They are switched off.
+- Fixed: a request kept by `install --debug` looked like the exact request, but is masked more than what is sent. Its first lines now say so, with the kinds and numbers of what was masked only in the copy.
+- New: [PRIVACY.md](PRIVACY.md) says what is read, where it goes, what stays on your disk and how to delete it.
+- New: an icon for both plugins, and links to the guide, support and privacy page in the manifest of the Claude Code plugin.
+- **Codex plugin: trust the hooks again after the update** in `/hooks`. Their commands name the new version.
+
 ## 0.2.0
 
 - Claude Code plugin: `claude plugin install live-agent-review@live-agent-review` gives the same background reviews without `install`, in the scope you choose. It carries its own copy of the reviewer, so nothing is downloaded when a session starts, and works on the project's root even when Claude Code was started in a subdirectory.

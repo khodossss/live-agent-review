@@ -22,7 +22,7 @@ Invariants:
 - the exclude file path comes from `git rev-parse --git-path info/exclude`
   only, so a linked worktree (where `.git` is a file) writes the shared one;
 - debug mode is what the last install said: `--debug` creates the store's
-  `debug` mark (the review process then keeps the redacted request it sends),
+  `debug` mark (the review process then keeps a masked copy of what it sends),
   a plain install removes it; set after the exclude list, printed as
   `debug: on` or `debug: off`, and per working copy (the store of `root`);
   when the exclude list is not confirmed to hold the store (no git, or it

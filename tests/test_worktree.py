@@ -11,6 +11,9 @@ import pytest
 from live_agent_review import worktree
 from live_agent_review.store import Store
 
+# read at import, before the `no_hurry_for_git` fixture raises it for the tests
+SHIPPED_BUDGET_SECONDS = worktree.SNAPSHOT_BUDGET_SECONDS
+
 
 def git(cwd: Path, *args: str) -> str:
     done = subprocess.run(
@@ -355,6 +358,10 @@ def test_all_git_calls_of_one_snapshot_share_one_budget(
     assert names(seen, repo) == ["b.py"]
     assert len(timeouts) == 2 and timeouts[1] < timeouts[0] - 0.05
     assert timeouts[0] <= worktree.SNAPSHOT_BUDGET_SECONDS
+
+
+def test_a_snapshot_holds_a_call_for_one_second_at_most() -> None:
+    assert SHIPPED_BUDGET_SECONDS == 1.0
 
 
 def test_an_exhausted_budget_is_a_timeout(

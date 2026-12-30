@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "live-agent-review",
-  "version": "0.2.0",
-  "description": "A second, read-only agent reviews changes in the background while Codex works and sends its findings into the same session. Every review is an extra model call.",
+  "version": "0.2.1",
+  "description": "Write and review code at the same time. A second, read-only agent reviews changes while Codex works and sends its findings into the same session. Every review is an extra model call.",
   "author": {
     "name": "khodossss",
     "url": "https://github.com/khodossss"
@@ -16,7 +16,9 @@
       "hooks": "./hooks/hooks.json",
       "interface": {
         "displayName": "Live Agent Review",
-        "shortDescription": "Code review while the agent is still working",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "shortDescription": "Write and review code at the same time",
         "longDescription": "Hooks record the steps of a Codex session. When enough has changed, a separate read-only Codex run reviews the diff in the background, and its findings reach the working agent before the task ends. Each review is an extra model call. It works only in the projects you turn it on in: `uvx live-agent-review@latest enable`. Needs uv on PATH and a Git project.",
         "developerName": "khodossss",
         "category": "Productivity",

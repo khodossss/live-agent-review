@@ -1,14 +1,18 @@
 {
   "name": "live-agent-review",
   "displayName": "Live Agent Review",
-  "version": "0.2.0",
-  "description": "A second, read-only agent reviews changes in the background while Claude works and sends its findings into the same session. Every review is an extra model call.",
+  "version": "0.2.1",
+  "description": "Write and review code at the same time. A second, read-only agent reviews changes while Claude works and sends its findings into the same session. Every review is an extra model call.",
   "author": {
     "name": "khodossss",
     "url": "https://github.com/khodossss"
   },
   "homepage": "https://github.com/khodossss/live-agent-review",
   "repository": "https://github.com/khodossss/live-agent-review",
+  "documentationUrl": "https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md",
+  "supportUrl": "https://github.com/khodossss/live-agent-review/issues",
+  "privacyPolicyUrl": "https://github.com/khodossss/live-agent-review/blob/master/PRIVACY.md",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
   "keywords": ["code-review", "background-review", "hooks", "quality"]
 }

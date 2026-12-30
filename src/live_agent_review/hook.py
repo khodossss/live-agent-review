@@ -288,7 +288,7 @@ def run(
         project = os.environ.get(PROJECT_DIR_ENV)
         if not as_plugin:
             root = Path(project) if project else None
-        payload = json.loads(stdin.read())
+        payload = plugin.read_input(stdin)
         if not isinstance(payload, dict):
             raise ValueError("hook input is not a JSON object")
         if as_plugin:

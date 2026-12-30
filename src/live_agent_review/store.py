@@ -38,6 +38,10 @@ atomically (no function of this module writes in another way):
   through a temporary file and `os.replace`, never created by it). So a process
   that dies before taking its lock over frees the window within
   `START_GRACE_SECONDS + STALE_GRACE_SECONDS`, not the whole review timeout.
+  A process that dies earlier, or was never started, frees the window sooner: the
+  lock names the `starter`, which leaves `review.start` (the review id and the
+  pid of the started process, one file per session, overwritten) right after the
+  start. So a slow start is told from one that failed (`_never_took_over`).
   With its deadline the process writes its `pid`. A lock is abandoned when that
   process is gone (`process_gone`; not asked for a `cli` lock, which may come
   from another machine or container), or when `now` is past its numeric
@@ -110,6 +114,9 @@ STALE_GRACE_SECONDS = 60.0
 # process takes it over with its own deadline; a process that dies before that
 # leaves a lock abandoned after this plus `STALE_GRACE_SECONDS`.
 START_GRACE_SECONDS = 60.0
+# A starter killed right after the start leaves no `review.start`, though the process
+# runs. This long after the lock was taken it may still write its `pid` there.
+NO_NOTE_GRACE_SECONDS = 5.0
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
 # Windows device names are not usable as directory names, with or without an
 # extension; checked on every OS so ids mean the same everywhere.
@@ -325,13 +332,34 @@ def boundary_of(rows: Sequence[dict[str, Any]]) -> str | None:
     """The review boundary: `upto` of the last row whose review still held its
     lock (`lock_lost` rows are late rows of reviews taken for abandoned; their
     `upto` may be older than the boundary already set). A review that no
-    reviewer took (`no_reviewer`) read nothing: what it covered still waits."""
-    return judged_to([r for r in rows if r.get("reason") != "no_reviewer"])
+    reviewer took (`no_reviewer`) or that could not read the changes (`no_diff`)
+    saw nothing: what it covered still waits."""
+    waiting = ("no_reviewer", "no_diff")
+    return judged_to([r for r in rows if r.get("reason") not in waiting])
+
+
+def put_off(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The changed files no review has seen because they could not be read, newest
+    first (`unread` of the rows, one element per file). They lie before the boundary,
+    so nothing else brings them back. A review that came about read them or names
+    them again; one that failed or was skipped before its model settles nothing."""
+    found: dict[str, dict[str, Any]] = {}
+    came_about: set[object] = {
+        r.get("review_id")
+        for r in rows
+        if r.get("outcome") == "ok" or r.get("reason") in ("empty", "no_repo")
+    }
+    for row in reversed(rows):
+        for item in row.get("unread") or []:
+            found.setdefault(item["file"], item)
+        if row.get("review_id") in came_about:
+            break
+    return list(found.values())
 
 
 def judged_to(rows: Sequence[dict[str, Any]]) -> str | None:
     """The last event the trigger rules have already acted on: `boundary_of`
-    with the `no_reviewer` rows counted."""
+    with the `no_reviewer` and `no_diff` rows counted."""
     for row in reversed(rows):
         if row.get("lock_lost") is not True:
             upto = row.get("upto")
@@ -354,6 +382,19 @@ def _read_rows(path: Path) -> list[dict[str, Any]]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def _replace(temp: Path, path: Path) -> None:
+    """`os.replace`. On Windows a reader can hold the file: up to three tries,
+    0.05 s apart."""
+    for attempt in range(3):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.05)
 
 
 class Store:
@@ -564,6 +605,42 @@ class Store:
             session_id, review_id, deadline=deadline, pid=os.getpid()
         )
 
+    def note_start(self, session_id: str, review_id: str, pid: int) -> None:
+        """Leave `review.start`: the starter did start the review process. Not in
+        the lock, which that process may be rewriting at this moment."""
+        path = self._session_dir(session_id) / "review.start"
+        temp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_bytes(json.dumps({"review_id": review_id, "pid": pid}).encode())
+            _replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def _never_took_over(self, session_id: str, lock: dict[str, Any]) -> bool:
+        """Whether no process will ever take this lock over from its starter: what
+        it started is gone, or it is gone itself and has started nothing.
+        The starter is asked before its note is read: a note of a starter that
+        was gone by then cannot come any more."""
+        if "pid" in lock:
+            return False
+        starter_gone = process_gone(lock.get("starter"))
+        try:
+            note = json.loads(
+                (self._session_dir(session_id) / "review.start").read_bytes()
+            )
+        except FileNotFoundError:
+            note = None
+        except (OSError, ValueError):  # unreadable: the deadline decides
+            return False
+        if isinstance(note, dict) and note.get("review_id") == lock.get("review_id"):
+            return process_gone(note.get("pid"))
+        taken = lock.get("locked_ts")
+        return (
+            starter_gone
+            and isinstance(taken, int | float)
+            and time.time() - taken > NO_NOTE_GRACE_SECONDS
+        )
+
     def mark_call(self, session_id: str, review_id: str, reviewer: str | None) -> bool:
         """Note in the review's own lock that a call of `reviewer` is under way
         (None: it is over, its row is written). If the process dies in between,
@@ -579,14 +656,8 @@ class Store:
         data = json.dumps({**lock, **fields}, ensure_ascii=False, separators=(",", ":"))
         try:
             temp.write_bytes(data.encode("utf-8"))
-            for attempt in range(3):
-                try:
-                    os.replace(temp, path)
-                    return True
-                except PermissionError:
-                    if attempt < 2:
-                        time.sleep(0.05)
-            return False
+            _replace(temp, path)
+            return True
         except OSError:
             return False
         finally:
@@ -606,7 +677,9 @@ class Store:
     def lock_is_stale(
         self, session_id: str, lock: dict[str, Any], now: float | None = None
     ) -> bool:
-        if lock.get("source") != "cli" and process_gone(lock.get("pid")):
+        if lock.get("source") != "cli" and (
+            process_gone(lock.get("pid")) or self._never_took_over(session_id, lock)
+        ):
             return True
         now = time.time() if now is None else now
         deadline = lock.get("deadline")

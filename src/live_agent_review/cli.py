@@ -40,8 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
     install_cmd.add_argument(
         "--debug",
         action="store_true",
-        help="keep the redacted request of each review in .live-agent-review "
-        "(a plain install turns it off)",
+        help="keep a copy of each review request in .live-agent-review, masked more "
+        "than the request itself (a plain install turns it off)",
     )
     commands.add_parser(
         "uninstall", help="take the hooks out of this repo, keep everything else"
@@ -295,6 +295,23 @@ def _codex_line(root: Path) -> str | None:
     return f"codex plugin: {'on' if plugin.codex_enabled(top) else 'off'} here"
 
 
+def _hook_errors(folder: Path) -> list[str]:
+    """How often a hook broke in this project: what it saw then is not recorded."""
+    from live_agent_review.hook import ERROR_LOG
+
+    try:
+        text = (folder / ERROR_LOG).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        return [f"hook errors: unknown ({exc.__class__.__name__})"]
+    lines = text.splitlines()
+    if not lines:
+        return []
+    last = lines[-1].split(" ", 1)[0]
+    return [f"hook errors: {len(lines)}, last {last}, see {folder / ERROR_LOG}"]
+
+
 def _run_status(cwd: Path, by_plugin: bool = False) -> int:
     """The state here, then each recorded session, newest last: its reviews, what
     of them did not reach the worker and what they cost. No text of a finding."""
@@ -307,13 +324,18 @@ def _run_status(cwd: Path, by_plugin: bool = False) -> int:
     # The Claude Code plugin has its own lines (`plugin.describe`).
     for line in [f"reviewer: {_reviewer_line()}"] if by_plugin else _state(root):
         print(line)
+    for line in _hook_errors(store.root):
+        print(line)
     try:
         sessions = sorted(
             (p for p in (store.root / "sessions").iterdir() if p.is_dir()),
             key=lambda p: p.stat().st_mtime,
         )
-    except OSError:
+    except FileNotFoundError:
         sessions = []
+    except OSError as exc:
+        print(f"sessions unreadable ({exc.__class__.__name__})")
+        return 1
     if not sessions:
         print("no sessions recorded")
         return 0

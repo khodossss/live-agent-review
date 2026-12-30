@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review session-start --codex || env UV_HTTP_TIMEOUT=5 UV_HTTP_RETRIES=1 uvx --from live-agent-review==0.2.0 python -I -m live_agent_review session-start --codex || echo '{\"systemMessage\": \"Live Agent Review: no reviews in this session, its package could not be started. Your work is not affected. Check that uv is installed (uvx --version) and that the package index is reachable, then start a new session.\"}'; exit 0",
-            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review session-start --codex; if (-not $?) { $env:UV_HTTP_TIMEOUT = 5; $env:UV_HTTP_RETRIES = 1; & uvx --from live-agent-review==0.2.0 python -I -m live_agent_review session-start --codex; if (-not $?) { '{\"systemMessage\": \"Live Agent Review: no reviews in this session, its package could not be started. Your work is not affected. Check that uv is installed (uvx --version) and that the package index is reachable, then start a new session.\"}' } }; exit 0",
+            "command": "uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review session-start --codex || env UV_HTTP_TIMEOUT=5 UV_HTTP_RETRIES=1 uvx --from live-agent-review==0.2.1 python -I -m live_agent_review session-start --codex || echo '{\"systemMessage\": \"Live Agent Review: no reviews in this session, its package could not be started. Your work is not affected. Check that uv is installed (uvx --version) and that the package index is reachable, then start a new session.\"}'; exit 0",
+            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review session-start --codex; if (-not $?) { $env:UV_HTTP_TIMEOUT = 5; $env:UV_HTTP_RETRIES = 1; & uvx --from live-agent-review==0.2.1 python -I -m live_agent_review session-start --codex; if (-not $?) { '{\"systemMessage\": \"Live Agent Review: no reviews in this session, its package could not be started. Your work is not affected. Check that uv is installed (uvx --version) and that the package index is reachable, then start a new session.\"}' } }; exit 0",
             "timeout": 60,
             "statusMessage": "Preparing Live Agent Review"
           }
@@ -19,8 +19,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin || echo '{\"systemMessage\": \"Live Agent Review: this turn is not reviewed, its package could not be started. Your work is not affected. Start a new session to prepare it again.\"}'; exit 0",
-            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin; if (-not $?) { '{\"systemMessage\": \"Live Agent Review: this turn is not reviewed, its package could not be started. Your work is not affected. Start a new session to prepare it again.\"}' }; exit 0",
+            "command": "uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin || echo '{\"systemMessage\": \"Live Agent Review: this turn is not reviewed, its package could not be started. Your work is not affected. Start a new session to prepare it again.\"}'; exit 0",
+            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin; if (-not $?) { '{\"systemMessage\": \"Live Agent Review: this turn is not reviewed, its package could not be started. Your work is not affected. Start a new session to prepare it again.\"}' }; exit 0",
             "timeout": 10
           }
         ]
@@ -31,8 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin; exit 0",
-            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin; exit 0",
+            "command": "uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin; exit 0",
+            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin; exit 0",
             "timeout": 10
           }
         ]
@@ -43,8 +43,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin --wait 120; exit 0",
-            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.0 python -I -m live_agent_review hook --codex --plugin --wait 120; exit 0",
+            "command": "uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin --wait 120; exit 0",
+            "commandWindows": "$PSModuleAutoLoadingPreference = 'None'; & uvx --offline --from live-agent-review==0.2.1 python -I -m live_agent_review hook --codex --plugin --wait 120; exit 0",
             "timeout": 140
           }
         ]
