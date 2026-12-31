@@ -6,7 +6,7 @@
 </picture></h1>
 
 <p align="center"><a href="https://pypi.org/project/live-agent-review/"><img src="https://img.shields.io/pypi/v/live-agent-review?label=PyPI&amp;color=B84000" alt="PyPI version"></a>
-<a href="#quick-start"><img src="https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex-B84000" alt="works with: Claude Code | Codex"></a>
+<a href="#install"><img src="https://img.shields.io/badge/works_with-Claude_Code_%7C_Codex-B84000" alt="works with: Claude Code | Codex"></a>
 <a href="https://github.com/khodossss/live-agent-review/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-555555" alt="license: MIT"></a></p>
 
 **Your AI agents can work in parallel. Why is your code review still sequential?**
@@ -15,7 +15,7 @@ Live Agent Review runs a second AI agent alongside Claude Code or Codex. While o
 
 **Catch mistakes early, before your agent builds more code on top of them.**
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#cost">Cost</a> · <a href="#privacy-and-limitations">Privacy</a> · <a href="https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md">Guide</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#cost">Cost</a> · <a href="#privacy-and-limitations">Privacy</a> · <a href="https://github.com/khodossss/live-agent-review/blob/master/docs/guide.md">Guide</a></p>
 
 **One system, two parts:**
 
@@ -53,7 +53,7 @@ A mistake in the first few lines can shape everything your agent writes next. Wi
 > <a id="before-you-install"></a>**Good to know:** each review is an extra model call on your account ([cost](#cost)).
 > Your prompts, recent activity and code changes go to the reviewer's model provider ([privacy](#privacy-and-limitations)).
 
-## Quick start
+## <a id="quick-start"></a>Install
 
 Your project must be a Git repository. The commands are the same in PowerShell and bash.
 
